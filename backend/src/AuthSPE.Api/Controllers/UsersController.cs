@@ -44,6 +44,11 @@ public sealed class UsersController(IUserService userService) : ControllerBase
     [HttpPut("{userGuid:guid}")]
     public async Task<IActionResult> Update(Guid userGuid, UpdateUserRequest request, CancellationToken cancellationToken)
     {
+        if (!request.IsActive && IsCurrentUser(userGuid))
+        {
+            return CannotDeactivateSelf();
+        }
+
         var updated = await userService.UpdateAsync(userGuid, request, cancellationToken);
         return updated ? NoContent() : NotFound();
     }
@@ -61,9 +66,7 @@ public sealed class UsersController(IUserService userService) : ControllerBase
     public async Task<IActionResult> SetAdmin(Guid userGuid, SetUserAdminRequest request, CancellationToken cancellationToken)
     {
         // Prevents an administrator from locking everyone out by removing their own rights.
-        var isCurrentUser = Guid.TryParse(User.FindFirst(AuthConstants.Claims.Subject)?.Value, out var currentUserGuid)
-            && currentUserGuid == userGuid;
-        if (isCurrentUser && !request.IsAdmin)
+        if (!request.IsAdmin && IsCurrentUser(userGuid))
         {
             return Problem(
                 title: "Vous ne pouvez pas retirer vos propres droits d'administrateur.",
@@ -78,7 +81,25 @@ public sealed class UsersController(IUserService userService) : ControllerBase
     [Authorize(Policy = AuthConstants.AdminPolicy)]
     public async Task<IActionResult> Delete(Guid userGuid, CancellationToken cancellationToken)
     {
+        if (IsCurrentUser(userGuid))
+        {
+            return CannotDeactivateSelf();
+        }
+
         await userService.DeleteAsync(userGuid, cancellationToken);
         return NoContent();
     }
+
+    /// <summary>
+    /// True when <paramref name="userGuid"/> is the administrator signed in through the session cookie.
+    /// Client tokens (client_credentials) never match: their "sub" is a client_id, not a user.
+    /// </summary>
+    private bool IsCurrentUser(Guid userGuid) =>
+        User.HasClaim(AuthConstants.Claims.TokenUse, AuthConstants.TokenUses.Session)
+        && Guid.TryParse(User.FindFirst(AuthConstants.Claims.Subject)?.Value, out var currentUserGuid)
+        && currentUserGuid == userGuid;
+
+    private ObjectResult CannotDeactivateSelf() => Problem(
+        title: "Vous ne pouvez pas désactiver votre propre compte.",
+        statusCode: StatusCodes.Status400BadRequest);
 }

@@ -14,7 +14,7 @@ Vue.createApp({
     },
     methods: {
         emptyForm() {
-            return { name: "", url: "", clientId: "", webhookUrl: "", redirectUrisText: "", allowUserApi: false };
+            return { name: "", url: "", clientId: "", webhookUrl: "", redirectUrisText: "", allowUserApi: false, isActive: true };
         },
         async reload() {
             this.errorMessage = "";
@@ -33,7 +33,8 @@ Vue.createApp({
                 clientId: application.clientId,
                 webhookUrl: application.webhookUrl || "",
                 redirectUrisText: (application.redirectUris || []).join("\n"),
-                allowUserApi: application.allowUserApi
+                allowUserApi: application.allowUserApi,
+                isActive: application.isActive
             };
         },
         cancelEdit() {
@@ -48,7 +49,7 @@ Vue.createApp({
                         name: this.form.name,
                         url: this.form.url,
                         webhookUrl: this.form.webhookUrl || null,
-                        isActive: true,
+                        isActive: this.form.isActive,
                         allowUserApi: this.form.allowUserApi
                     });
                     this.cancelEdit();

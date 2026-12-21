@@ -19,7 +19,11 @@ cd backend/src/AuthSPE.Api && dotnet run --launch-profile https   # https://loca
 cd backend/src/AuthSPE.Api && dotnet run -- create-admin --email ... --first-name ... --last-name ...
 cd frontend && npm run build:css                        # Tailwind only, no JS bundler
 ./database/deploy-database.sh                           # needs AUTHSPE_DB_* env vars, sqlcmd
+docker compose up -d --build                            # migrations + API on :8090 against the existing SQL Server, reads .env
+docker compose run --rm authspe create-admin --email ... --first-name ... --last-name ...
 ```
+
+Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`; the JWT key is `secrets/signing-key.pem` (gitignored), mounted read-only. Compose uses the host's existing `sqlserver2025` container (`host.docker.internal,1434`). Its data folder is a Windows bind mount where SQL Server on Linux cannot create databases (OS error 31): the AuthSPE database files live in `/var/opt/mssql/authspe` inside that container instead.
 
 ## Architecture
 

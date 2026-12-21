@@ -1,0 +1,17 @@
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+secrets/
+.playwright-mcp/
+.vs/
+.vscode/
+**/bin/
+**/obj/
+**/App_Data/
+frontend/node_modules/
+frontend/css/tailwind.css
+Dockerfile
+docker-compose.yml
+projet.md

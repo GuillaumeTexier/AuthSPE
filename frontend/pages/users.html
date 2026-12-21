@@ -45,6 +45,13 @@
                     <label class="block text-sm font-medium text-gray-700">Mot de passe</label>
                     <input v-model="form.password" type="password" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
                 </div>
+                <div v-if="editingGuid" class="sm:col-span-2">
+                    <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
+                        <input v-model="form.isActive" type="checkbox" :disabled="isEditingSelf()" />
+                        Actif
+                        <span v-if="isEditingSelf()" class="font-normal text-gray-500">(vous ne pouvez pas désactiver votre propre compte)</span>
+                    </label>
+                </div>
                 <div class="sm:col-span-2 flex gap-3">
                     <button type="submit" class="rounded-md bg-club-navy px-4 py-2 text-white font-medium hover:bg-opacity-90">
                         {{ editingGuid ? "Enregistrer" : "Créer" }}
@@ -92,7 +99,7 @@
                         </td>
                         <td class="py-2 text-right space-x-3">
                             <button @click="startEdit(user)" class="text-club-navy hover:underline">Modifier</button>
-                            <button @click="removeUser(user)" class="text-club-red hover:underline">Désactiver</button>
+                            <button v-if="user.isActive && !(currentUser && user.userGuid === currentUser.userGuid)" @click="removeUser(user)" class="text-club-red hover:underline">Désactiver</button>
                         </td>
                     </tr>
                     <tr v-if="!users.length">

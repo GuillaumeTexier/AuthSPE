@@ -1,0 +1,47 @@
+# AuthSPE: migrations + API (which also serves the frontend), against an existing SQL Server
+# (AUTHSPE_DB_SERVER, by default the host's sqlserver2025 container on port 1434).
+# Values come from .env (copy .env.example to .env). Start: docker compose up -d --build
+name: authspe
+
+services:
+  # One-shot job: creates the database if needed and applies pending migrations (idempotent).
+  # The SQL Server image is only used for its sqlcmd client.
+  db-migrate:
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    entrypoint: ["bash", "/database/deploy-database.sh"]
+    environment:
+      AUTHSPE_DB_SERVER: ${AUTHSPE_DB_SERVER:?Set AUTHSPE_DB_SERVER in .env}
+      AUTHSPE_DB_NAME: ${AUTHSPE_DB_NAME:-AuthSPE}
+      AUTHSPE_DB_USER: ${AUTHSPE_DB_USER:?Set AUTHSPE_DB_USER in .env}
+      AUTHSPE_DB_PASSWORD: ${AUTHSPE_DB_PASSWORD:?Set AUTHSPE_DB_PASSWORD in .env}
+      AUTHSPE_DB_CREATE: "1"
+      AUTHSPE_SQLCMD: /opt/mssql-tools18/bin/sqlcmd
+      AUTHSPE_SQLCMD_OPTIONS: "-C"
+    volumes:
+      - ./database:/database:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: "no"
+
+  authspe:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__AuthSPE: "Server=${AUTHSPE_DB_SERVER};Database=${AUTHSPE_DB_NAME:-AuthSPE};User Id=${AUTHSPE_DB_USER};Password=${AUTHSPE_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      Jwt__Issuer: ${AUTHSPE_ISSUER:?Set AUTHSPE_ISSUER in .env}
+      Jwt__SigningKeyPath: /run/secrets/authspe/signing-key.pem
+      Jwt__SessionLifetimeMinutes: ${AUTHSPE_SESSION_LIFETIME_MINUTES:-480}
+      Jwt__AccessTokenLifetimeMinutes: ${AUTHSPE_ACCESS_TOKEN_LIFETIME_MINUTES:-15}
+    # RSA signing key (PEM), generated once on the host and never committed (see README).
+    volumes:
+      - ./secrets:/run/secrets/authspe:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${AUTHSPE_HTTP_PORT:-8090}:8080"
+    restart: unless-stopped

@@ -12,6 +12,9 @@ backend/**/App_Data/
 *.local.json
 .env
 .env.*
+!.env.example
+# JWT signing key used by docker compose (secrets/signing-key.pem)
+secrets/
 
 # OS / editor
 .vs/

@@ -8,7 +8,24 @@ Outil centralisé de gestion des utilisateurs et d'authentification (identity pr
 - `backend/` — API .NET Core 10 (sert aussi le frontend) ; tests unitaires dans `backend/tests/`
 - `frontend/` — pages HTML/Vue.js (sans bundler) + Tailwind CSS
 
-## Démarrage rapide (dev local)
+## Démarrage avec Docker
+
+`docker-compose.yml` utilise le SQL Server existant (`AUTHSPE_DB_SERVER`, par défaut le conteneur `sqlserver2025` de l'hôte, vu des conteneurs comme `host.docker.internal,1434`) et lance deux services : `db-migrate` (crée la base si besoin et applique les migrations, puis s'arrête) et `authspe` (l'API, qui sert aussi le frontend, image construite par le `Dockerfile`).
+
+1. Copier `.env.example` en `.env` et le remplir (serveur, compte et mot de passe SQL, URL publique `AUTHSPE_ISSUER`, ports). `.env` n'est jamais commité.
+2. Générer la clé de signature des jetons (une seule fois, jamais commitée) :
+   ```bash
+   mkdir -p secrets && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out secrets/signing-key.pem
+   ```
+3. `docker compose up -d --build`, puis ouvrir http://localhost:8090 (port `AUTHSPE_HTTP_PORT`).
+4. Premier administrateur (le mot de passe est demandé à la saisie) :
+   ```bash
+   docker compose run --rm authspe create-admin --email admin@exemple.fr --first-name Prénom --last-name Nom
+   ```
+
+Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/authspe`, à l'intérieur du conteneur : le dossier de données monté depuis Windows ne permet pas de créer de base (erreur système 31). Elle survit à un redémarrage du conteneur, pas à sa recréation. En production, placer AuthSPE derrière un reverse proxy HTTPS et mettre l'URL `https://` publique dans `AUTHSPE_ISSUER`.
+
+## Démarrage rapide (dev local, sans Docker)
 
 1. Déployer la base de données : voir `database/README.md`
 2. Configurer la chaîne de connexion du backend : `dotnet user-secrets set "ConnectionStrings:AuthSPE" "..."` dans `backend/src/AuthSPE.Api`

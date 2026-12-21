@@ -55,6 +55,12 @@
                     <label class="block text-sm font-medium text-gray-700">URLs de retour authentification (une par ligne)</label>
                     <textarea v-model="form.redirectUrisText" rows="3" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm"></textarea>
                 </div>
+                <div v-if="editingGuid" class="sm:col-span-2">
+                    <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
+                        <input v-model="form.isActive" type="checkbox" />
+                        Actif
+                    </label>
+                </div>
                 <div class="sm:col-span-2 flex gap-3">
                     <button type="submit" class="rounded-md bg-club-navy px-4 py-2 text-white font-medium hover:bg-opacity-90">
                         {{ editingGuid ? "Enregistrer" : "Créer" }}
@@ -92,7 +98,7 @@
                         <td class="py-2">{{ application.allowUserApi ? "Oui" : "Non" }}</td>
                         <td class="py-2 text-right space-x-3">
                             <button @click="startEdit(application)" class="text-club-navy hover:underline">Modifier</button>
-                            <button @click="removeApplication(application)" class="text-club-red hover:underline">Désactiver</button>
+                            <button v-if="application.isActive" @click="removeApplication(application)" class="text-club-red hover:underline">Désactiver</button>
                         </td>
                     </tr>
                     <tr v-if="!applications.length">

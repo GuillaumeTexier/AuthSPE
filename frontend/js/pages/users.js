@@ -20,7 +20,7 @@ Vue.createApp({
     },
     methods: {
         emptyForm() {
-            return { firstName: "", lastName: "", licenceNumber: "", email: "", password: "" };
+            return { firstName: "", lastName: "", licenceNumber: "", email: "", password: "", isActive: true };
         },
         async reload() {
             this.errorMessage = "";
@@ -37,8 +37,12 @@ Vue.createApp({
                 lastName: user.lastName,
                 licenceNumber: user.licenceNumber || "",
                 email: user.email,
-                password: ""
+                password: "",
+                isActive: user.isActive
             };
+        },
+        isEditingSelf() {
+            return Boolean(this.currentUser && this.editingGuid === this.currentUser.userGuid);
         },
         cancelEdit() {
             this.editingGuid = null;
@@ -53,7 +57,7 @@ Vue.createApp({
                         lastName: this.form.lastName,
                         licenceNumber: this.form.licenceNumber || null,
                         email: this.form.email,
-                        isActive: true
+                        isActive: this.form.isActive
                     });
                 } else {
                     await AuthSpeApi.createUser({
