@@ -100,6 +100,7 @@ public sealed class UserService(IUserRepository repository, IPasswordHasher pass
         entity.Email,
         entity.IsActive,
         entity.IsAdmin,
+        entity.MfaEnabled,
         entity.CreatedAtUtc,
         entity.ModifiedAtUtc);
 }

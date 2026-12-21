@@ -25,6 +25,20 @@ grant_type=authorization_code&code=<code>&redirect_uri={{redirectUri}}&code_veri
 GET {{host}}/oauth/userinfo
 Authorization: Bearer <access_token>
 
+### MFA, second login step (after POST /api/auth/login answered "mfaRequired": true)
+# The pending login lives in the __Host-authspe_mfa cookie set by the login response: run these
+# from the same client (cookie jar). Second factors are managed from /pages/account.html.
+POST {{host}}/api/auth/mfa/totp
+Content-Type: application/json
+
+{ "code": "123456", "returnUrl": null }
+
+###
+POST {{host}}/api/auth/mfa/recovery
+Content-Type: application/json
+
+{ "code": "XXXX-XXXX-XXXX-XXXX" }
+
 ### Application-initiated logout (closes the SSO session)
 # Open in a browser. post_logout_redirect_uri must be the application's URL or one of its
 # redirect URIs, exactly; otherwise the user lands on the login page (?loggedOut=1).

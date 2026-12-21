@@ -13,9 +13,10 @@ Outil centralisé de gestion des utilisateurs et d'authentification (identity pr
 `docker-compose.yml` utilise le SQL Server existant (`AUTHSPE_DB_SERVER`, par défaut le conteneur `sqlserver2025` de l'hôte, vu des conteneurs comme `host.docker.internal,1434`) et lance deux services : `db-migrate` (crée la base si besoin et applique les migrations, puis s'arrête) et `authspe` (l'API, qui sert aussi le frontend, image construite par le `Dockerfile`).
 
 1. Copier `.env.example` en `.env` et le remplir (serveur, compte et mot de passe SQL, URL publique `AUTHSPE_ISSUER`, ports). `.env` n'est jamais commité.
-2. Générer la clé de signature des jetons (une seule fois, jamais commitée) :
+2. Générer la clé de signature des jetons et la clé de chiffrement MFA (une seule fois, jamais commitées, à sauvegarder) :
    ```bash
    mkdir -p secrets && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out secrets/signing-key.pem
+   openssl rand -out secrets/mfa-encryption.key 32
    ```
 3. `docker compose up -d --build`, puis ouvrir http://localhost:8090 (port `AUTHSPE_HTTP_PORT`).
 4. Premier administrateur (le mot de passe est demandé à la saisie) :
@@ -69,11 +70,24 @@ Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/auths
   - Chaque application ferme sa propre session locale.
   - Le point d'entrée est annoncé comme `end_session_endpoint` dans les métadonnées.
 
+## MFA (Phase 4)
+
+Vérification en deux étapes **facultative** : chaque utilisateur l'active depuis la page **Mon compte** (`/pages/account.html`, lien affiché après la connexion et dans la navigation d'administration).
+
+- **Méthodes** (second facteur, après le mot de passe) :
+  - application d'authentification (TOTP RFC 6238 : 6 chiffres, 30 s, SHA-1) configurée par QR code ;
+  - clés de sécurité WebAuthn : clé USB/NFC, Windows Hello, Touch ID… (bibliothèque Fido2NetLib).
+- **Connexion** : si le compte a la MFA, `POST /api/auth/login` n'ouvre pas de session. Il renvoie `mfaRequired` et les méthodes disponibles, et pose un cookie `__Host-authspe_mfa` (5 min). La session SSO n'est ouverte qu'après le second facteur (`/api/auth/mfa/totp`, `/mfa/webauthn`, `/mfa/recovery`). Après 5 échecs, il faut ressaisir le mot de passe. Un code TOTP ne sert qu'une fois.
+- **Codes de secours** : 10 codes à usage unique, affichés une seule fois à l'activation de la première méthode. On peut les régénérer depuis Mon compte (mot de passe demandé). Supprimer une méthode exige aussi le mot de passe.
+- **Perte du téléphone ou de la clé** : un administrateur clique sur « Réinitialiser la MFA » dans la page Utilisateurs (`POST /api/users/{guid}/mfa/reset`). Le mot de passe suffit alors de nouveau.
+- **Clé de chiffrement** : les secrets TOTP sont chiffrés en base (AES-256-GCM) avec un fichier de 32 octets désigné par `Mfa:EncryptionKeyPath` (`secrets/mfa-encryption.key` en Docker). Il est généré automatiquement en développement, obligatoire en production. **Le sauvegarder** : sans lui, les applications d'authentification déjà configurées ne fonctionnent plus (réinitialisation par un admin nécessaire).
+- **WebAuthn et URL publique** : les clés sont liées à l'hôte de `Jwt:Issuer`. Changer de nom de domaine rend les clés enregistrées inutilisables. En production, WebAuthn exige HTTPS (seul `localhost` est toléré en HTTP).
+
 ## Avancement par phase
 
 - [x] Phase 1 — Socle : base de données, CRUD Applications/Utilisateurs, API, page de login
 - [x] Phase 2 — OAuth 2.0 + JWT : Authorization Code + PKCE, client_credentials, JWKS, API protégée, droits d'admin
 - [x] Phase 3 — SSO via cookies : sessions en base, « Rester connecté », déconnexion initiée par l'application. Pas encore fait : déconnexion back-channel des applications, fermeture de toutes les sessions d'un utilisateur.
-- [ ] Phase 4 — MFA (TOTP, WebAuthn)
+- [x] Phase 4 — MFA facultative : TOTP, clés WebAuthn, codes de secours, réinitialisation par un admin
 - [ ] Phase 5 — Protection anti-DDoS (un limiteur de débit protège déjà login et token)
 - [ ] Webhook de modification d'un utilisateur

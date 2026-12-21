@@ -54,6 +54,69 @@ const AuthSpeApi = (() => {
             });
         },
 
+        // Second step of the login (pending login held by the MFA cookie). A 401 here means the
+        // pending login expired: the page goes back to the password step itself.
+        mfaTotp(code, returnUrl) {
+            return request("/api/auth/mfa/totp", {
+                method: "POST",
+                body: JSON.stringify({ code, returnUrl: returnUrl || null }),
+                skipLoginRedirect: true
+            });
+        },
+
+        mfaRecovery(code, returnUrl) {
+            return request("/api/auth/mfa/recovery", {
+                method: "POST",
+                body: JSON.stringify({ code, returnUrl: returnUrl || null }),
+                skipLoginRedirect: true
+            });
+        },
+
+        mfaWebAuthnOptions() {
+            return request("/api/auth/mfa/webauthn/options", { method: "POST", skipLoginRedirect: true });
+        },
+
+        mfaWebAuthn(assertion, returnUrl) {
+            return request("/api/auth/mfa/webauthn", {
+                method: "POST",
+                body: JSON.stringify({ assertion, returnUrl: returnUrl || null }),
+                skipLoginRedirect: true
+            });
+        },
+
+        // "Mon compte": the signed-in user's own second factors.
+        accountMfa() {
+            return request("/api/account/mfa");
+        },
+
+        setupTotp() {
+            return request("/api/account/mfa/totp/setup", { method: "POST" });
+        },
+
+        confirmTotp(code) {
+            return request("/api/account/mfa/totp/confirm", { method: "POST", body: JSON.stringify({ code }) });
+        },
+
+        disableTotp(password) {
+            return request("/api/account/mfa/totp", { method: "DELETE", body: JSON.stringify({ password }) });
+        },
+
+        webAuthnRegisterOptions() {
+            return request("/api/account/mfa/webauthn/register/options", { method: "POST" });
+        },
+
+        webAuthnRegister(name, attestation) {
+            return request("/api/account/mfa/webauthn/register", { method: "POST", body: JSON.stringify({ name, attestation }) });
+        },
+
+        deleteWebAuthnCredential(credentialGuid, password) {
+            return request(`/api/account/mfa/webauthn/${credentialGuid}`, { method: "DELETE", body: JSON.stringify({ password }) });
+        },
+
+        regenerateRecoveryCodes(password) {
+            return request("/api/account/mfa/recovery-codes", { method: "POST", body: JSON.stringify({ password }) });
+        },
+
         async logout() {
             await request("/api/auth/logout", { method: "POST", skipLoginRedirect: true });
             window.location.assign(loginPath);
@@ -82,6 +145,10 @@ const AuthSpeApi = (() => {
 
         deleteUser(userGuid) {
             return request(`/api/users/${userGuid}`, { method: "DELETE" });
+        },
+
+        resetUserMfa(userGuid) {
+            return request(`/api/users/${userGuid}/mfa/reset`, { method: "POST" });
         },
 
         searchApplications(params = {}) {

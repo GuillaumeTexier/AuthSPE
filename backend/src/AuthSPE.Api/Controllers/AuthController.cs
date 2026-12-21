@@ -1,19 +1,27 @@
 using AuthSPE.Api.Auth;
+using AuthSPE.Api.Auth.Mfa;
 using AuthSPE.Api.Models.Dtos;
 using AuthSPE.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
 
 namespace AuthSPE.Api.Controllers;
 
 /// <summary>
 /// AuthSPE's own SSO session: the login page posts here, which opens a server-side session and sets
 /// the HttpOnly session cookie used by the admin pages and by /oauth/authorize to know who is signed in.
+/// When the user has MFA, the password only opens a pending login (MFA cookie): the session is
+/// opened by one of the /mfa/* endpoints once the second factor is checked.
 /// </summary>
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(IUserService userService, SessionManager sessionManager) : ControllerBase
+public sealed class AuthController(
+    IUserService userService,
+    MfaService mfaService,
+    SessionManager sessionManager,
+    IOptions<MfaOptions> mfaOptions) : ControllerBase
 {
     [HttpPost("login")]
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
@@ -25,16 +33,56 @@ public sealed class AuthController(IUserService userService, SessionManager sess
             return Unauthorized();
         }
 
-        await sessionManager.SignInAsync(HttpContext, user.UserGuid, request.RememberMe, cancellationToken);
+        var mfa = await mfaService.GetStatusAsync(user.UserGuid, cancellationToken);
+        if (mfa is { IsEnabled: true })
+        {
+            var token = await mfaService.BeginLoginAsync(user.UserGuid, request.RememberMe, cancellationToken);
+            MfaLoginCookie.Append(Response, token, TimeSpan.FromSeconds(mfaOptions.Value.LoginChallengeLifetimeSeconds));
+            return Ok(LoginResponse.MfaPending(MfaService.AvailableMethods(mfa)));
+        }
 
-        var redirectUrl = ReturnUrlValidator.IsLocal(request.ReturnUrl) ? request.ReturnUrl : null;
-        return Ok(new LoginResponse(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin, redirectUrl));
+        await sessionManager.SignInAsync(HttpContext, user.UserGuid, request.RememberMe, cancellationToken);
+        return Ok(SignedIn(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin, request.ReturnUrl));
+    }
+
+    [HttpPost("mfa/totp")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public async Task<ActionResult<LoginResponse>> MfaTotp(MfaCodeRequest request, CancellationToken cancellationToken)
+    {
+        var outcome = await mfaService.VerifyTotpLoginAsync(MfaLoginCookie.Read(Request), request.Code, cancellationToken);
+        return await FinishMfaLoginAsync(outcome, request.ReturnUrl, "Code incorrect.", cancellationToken);
+    }
+
+    [HttpPost("mfa/recovery")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public async Task<ActionResult<LoginResponse>> MfaRecovery(MfaCodeRequest request, CancellationToken cancellationToken)
+    {
+        var outcome = await mfaService.VerifyRecoveryLoginAsync(MfaLoginCookie.Read(Request), request.Code, cancellationToken);
+        return await FinishMfaLoginAsync(outcome, request.ReturnUrl, "Code de secours incorrect ou déjà utilisé.", cancellationToken);
+    }
+
+    /// <summary>WebAuthn assertion options (JSON as expected by navigator.credentials.get, binary fields in base64url).</summary>
+    [HttpPost("mfa/webauthn/options")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public async Task<IActionResult> MfaWebAuthnOptions(CancellationToken cancellationToken)
+    {
+        var options = await mfaService.GetWebAuthnLoginOptionsAsync(MfaLoginCookie.Read(Request), cancellationToken);
+        return options is null ? MfaExpired() : Content(options.ToJson(), "application/json");
+    }
+
+    [HttpPost("mfa/webauthn")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public async Task<ActionResult<LoginResponse>> MfaWebAuthn(MfaWebAuthnLoginRequest request, CancellationToken cancellationToken)
+    {
+        var outcome = await mfaService.VerifyWebAuthnLoginAsync(MfaLoginCookie.Read(Request), request.Assertion, cancellationToken);
+        return await FinishMfaLoginAsync(outcome, request.ReturnUrl, "La clé de sécurité n'a pas été reconnue.", cancellationToken);
     }
 
     [HttpPost("logout")]
     public async Task<IActionResult> Logout(CancellationToken cancellationToken)
     {
         await sessionManager.SignOutAsync(HttpContext, cancellationToken);
+        MfaLoginCookie.Delete(Response);
         return NoContent();
     }
 
@@ -52,4 +100,38 @@ public sealed class AuthController(IUserService userService, SessionManager sess
             ? Unauthorized()
             : Ok(new CurrentUserResponse(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin));
     }
+
+    private async Task<ActionResult<LoginResponse>> FinishMfaLoginAsync(
+        MfaLoginOutcome outcome, string? returnUrl, string invalidMessage, CancellationToken cancellationToken)
+    {
+        switch (outcome.Status)
+        {
+            case MfaLoginStatus.Invalid:
+                return Problem(title: invalidMessage, statusCode: StatusCodes.Status400BadRequest);
+            case MfaLoginStatus.Expired:
+                return MfaExpired();
+        }
+
+        MfaLoginCookie.Delete(Response);
+        var user = await userService.GetByGuidAsync(outcome.UserGuid, cancellationToken);
+        if (user is null || !user.IsActive)
+        {
+            return MfaExpired();
+        }
+
+        await sessionManager.SignInAsync(HttpContext, outcome.UserGuid, outcome.IsPersistent, cancellationToken);
+        return Ok(SignedIn(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin, returnUrl));
+    }
+
+    /// <summary>401: no pending login any more (expired, too many attempts, already used). Back to the password.</summary>
+    private ObjectResult MfaExpired()
+    {
+        MfaLoginCookie.Delete(Response);
+        return Problem(
+            title: "La connexion a expiré. Saisissez à nouveau votre mot de passe.",
+            statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    private static LoginResponse SignedIn(Guid userGuid, string firstName, string lastName, string email, bool isAdmin, string? returnUrl) =>
+        new(userGuid, firstName, lastName, email, isAdmin, ReturnUrlValidator.IsLocal(returnUrl) ? returnUrl : null);
 }

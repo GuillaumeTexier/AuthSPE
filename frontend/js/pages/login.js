@@ -1,15 +1,37 @@
 Vue.createApp({
     data() {
         return {
+            // "password", then "mfa" when the account has a second factor.
+            step: "password",
             email: "",
             password: "",
             rememberMe: false,
             // Set by /oauth/logout when no application return address applies.
             loggedOut: new URLSearchParams(window.location.search).has("loggedOut"),
+            mfaMethods: [],
+            // "totp" or "recovery": which code the second step asks for.
+            codeMode: "totp",
+            code: "",
             errorMessage: "",
             connectedUser: null,
-            isSubmitting: false
+            isSubmitting: false,
+            webAuthnSupported: AuthSpeWebAuthn.isSupported()
         };
+    },
+    computed: {
+        returnUrl() {
+            // The server validates returnUrl (local paths only) and sends it back as redirectUrl.
+            return new URLSearchParams(window.location.search).get("returnUrl");
+        },
+        offersTotp() {
+            return this.mfaMethods.includes("totp");
+        },
+        offersWebAuthn() {
+            return this.mfaMethods.includes("webauthn") && this.webAuthnSupported;
+        },
+        offersRecovery() {
+            return this.mfaMethods.includes("recovery");
+        }
     },
     methods: {
         async submitLogin() {
@@ -17,17 +39,11 @@ Vue.createApp({
             this.loggedOut = false;
             this.isSubmitting = true;
             try {
-                // The server validates returnUrl (local paths only) and sends it back as redirectUrl.
-                const returnUrl = new URLSearchParams(window.location.search).get("returnUrl");
-                const user = await AuthSpeApi.login(this.email, this.password, returnUrl, this.rememberMe);
-
-                if (user.redirectUrl) {
-                    window.location.assign(user.redirectUrl);
-                } else if (user.isAdmin) {
-                    window.location.assign("/pages/users.html");
+                const response = await AuthSpeApi.login(this.email, this.password, this.returnUrl, this.rememberMe);
+                if (response.mfaRequired) {
+                    this.startMfa(response.mfaMethods || []);
                 } else {
-                    this.connectedUser = user;
-                    this.password = "";
+                    this.signedIn(response);
                 }
             } catch (error) {
                 this.errorMessage = error.message.startsWith("Trop de tentatives")
@@ -35,6 +51,79 @@ Vue.createApp({
                     : "Email ou mot de passe incorrect.";
             } finally {
                 this.isSubmitting = false;
+            }
+        },
+        startMfa(methods) {
+            this.step = "mfa";
+            this.password = "";
+            this.mfaMethods = methods;
+            this.code = "";
+            this.codeMode = methods.includes("totp") ? "totp" : "recovery";
+            this.$nextTick(() => this.$refs.code && this.$refs.code.focus());
+        },
+        async submitCode() {
+            this.errorMessage = "";
+            this.isSubmitting = true;
+            try {
+                const user = this.codeMode === "totp"
+                    ? await AuthSpeApi.mfaTotp(this.code, this.returnUrl)
+                    : await AuthSpeApi.mfaRecovery(this.code, this.returnUrl);
+                this.signedIn(user);
+            } catch (error) {
+                this.handleMfaError(error);
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
+        async useSecurityKey() {
+            this.errorMessage = "";
+            this.isSubmitting = true;
+            try {
+                const options = await AuthSpeApi.mfaWebAuthnOptions();
+                let assertion;
+                try {
+                    assertion = await AuthSpeWebAuthn.get(options);
+                } catch (error) {
+                    this.errorMessage = AuthSpeWebAuthn.describeError(error);
+                    return;
+                }
+                this.signedIn(await AuthSpeApi.mfaWebAuthn(assertion, this.returnUrl));
+            } catch (error) {
+                this.handleMfaError(error);
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
+        switchCodeMode(mode) {
+            this.codeMode = mode;
+            this.code = "";
+            this.errorMessage = "";
+            this.$nextTick(() => this.$refs.code && this.$refs.code.focus());
+        },
+        handleMfaError(error) {
+            this.errorMessage = error.message;
+            this.code = "";
+            // Pending login expired or too many attempts: start again from the password.
+            if (error.status === 401) {
+                this.backToPassword();
+                this.errorMessage = error.message;
+            }
+        },
+        backToPassword() {
+            this.step = "password";
+            this.mfaMethods = [];
+            this.code = "";
+            this.errorMessage = "";
+        },
+        signedIn(user) {
+            if (user.redirectUrl) {
+                window.location.assign(user.redirectUrl);
+            } else if (user.isAdmin) {
+                window.location.assign("/pages/users.html");
+            } else {
+                this.connectedUser = user;
+                this.password = "";
+                this.code = "";
             }
         },
         async logout() {

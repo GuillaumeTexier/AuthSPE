@@ -1,4 +1,5 @@
 using AuthSPE.Api.Auth;
+using AuthSPE.Api.Auth.Mfa;
 using AuthSPE.Api.Data;
 using AuthSPE.Api.Data.Repositories;
 using AuthSPE.Api.Services;
@@ -21,6 +22,7 @@ builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
 
 builder.Services.AddAuthSpeAuthentication(builder.Configuration);
+builder.Services.AddAuthSpeMfa(builder.Configuration);
 
 var app = builder.Build();
 

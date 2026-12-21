@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mon compte — AuthSPE</title>
+    <link rel="stylesheet" href="../css/tailwind.css" />
+</head>
+<body class="min-h-screen bg-gray-50">
+    <div id="app" class="max-w-3xl mx-auto px-4 py-8">
+        <header class="flex items-center justify-between mb-6">
+            <div>
+                <h1 class="text-xl font-bold text-club-navy">Mon compte</h1>
+                <p class="text-sm text-gray-500">AuthSPE — sécurité de la connexion</p>
+            </div>
+            <nav class="text-sm flex items-center gap-4">
+                <template v-if="currentUser && currentUser.isAdmin">
+                    <a href="./users.html" class="text-club-navy hover:underline">Utilisateurs</a>
+                    <a href="./applications.html" class="text-club-navy hover:underline">Applications</a>
+                </template>
+                <span v-if="currentUser" class="text-gray-500">{{ currentUser.firstName }} {{ currentUser.lastName }}</span>
+                <button @click="logout" class="text-club-red hover:underline">Déconnexion</button>
+            </nav>
+        </header>
+
+        <p v-if="errorMessage" class="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-club-red">{{ errorMessage }}</p>
+        <p v-if="successMessage" class="mb-4 rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">{{ successMessage }}</p>
+
+        <!-- Recovery codes just issued: shown once. -->
+        <section v-if="recoveryCodes" class="mb-6 rounded-xl border-2 border-club-gold bg-white p-6 shadow">
+            <h2 class="font-semibold text-club-navy">Vos codes de secours</h2>
+            <p class="mt-1 text-sm text-gray-600">
+                Notez-les ou imprimez-les maintenant et rangez-les en lieu sûr : ils ne seront plus affichés.
+                Chaque code ne sert qu'une fois, si vous n'avez plus accès à votre téléphone ou à votre clé.
+            </p>
+            <ul class="mt-4 grid grid-cols-2 gap-2 font-mono text-sm">
+                <li v-for="code in recoveryCodes" :key="code" class="rounded bg-gray-100 px-3 py-1 text-center">{{ code }}</li>
+            </ul>
+            <div class="mt-4 flex gap-3">
+                <button @click="copyRecoveryCodes" class="rounded-md border px-4 py-2 text-sm font-medium">
+                    {{ copied ? "Copié" : "Copier" }}
+                </button>
+                <button @click="dismissRecoveryCodes" class="rounded-md bg-club-navy px-4 py-2 text-sm font-medium text-white hover:bg-opacity-90">
+                    J'ai noté mes codes
+                </button>
+            </div>
+        </section>
+
+        <template v-if="mfa">
+            <p class="mb-6 text-sm text-gray-700">
+                Vérification en deux étapes :
+                <strong :class="mfa.mfaEnabled ? 'text-green-700' : 'text-gray-500'">{{ mfa.mfaEnabled ? "activée" : "désactivée" }}</strong>.
+                <span v-if="!mfa.mfaEnabled">
+                    Activez une application d'authentification ou une clé de sécurité : votre mot de passe seul ne suffira plus
+                    pour vous connecter.
+                </span>
+            </p>
+
+            <!-- TOTP -->
+            <section class="mb-6 rounded-xl bg-white p-6 shadow">
+                <div class="flex items-start justify-between gap-4">
+                    <div>
+                        <h2 class="font-semibold">Application d'authentification</h2>
+                        <p class="mt-1 text-sm text-gray-600">
+                            Un code à 6 chiffres généré par une application (Google Authenticator, Microsoft Authenticator,
+                            FreeOTP…).
+                        </p>
+                    </div>
+                    <span v-if="mfa.totpEnabled" class="shrink-0 rounded-full bg-green-100 px-3 py-1 text-xs font-medium text-green-800">Activée</span>
+                </div>
+
+                <div v-if="mfa.totpEnabled" class="mt-4">
+                    <button @click="disableTotp" :disabled="isBusy" class="text-sm text-club-red hover:underline">Désactiver</button>
+                </div>
+
+                <div v-else-if="totpSetup" class="mt-4 grid gap-6 sm:grid-cols-[auto,1fr]">
+                    <img :src="totpSetup.qrCodeDataUri" alt="QR code à scanner avec l'application" class="h-48 w-48 border" />
+                    <form @submit.prevent="confirmTotp" class="space-y-3">
+                        <p class="text-sm text-gray-700">1. Scannez ce QR code avec l'application.</p>
+                        <p class="text-xs text-gray-500">
+                            Ou saisissez la clé à la main :
+                            <span class="block break-all font-mono text-gray-700">{{ totpSetup.secret }}</span>
+                        </p>
+                        <label for="totpCode" class="block text-sm text-gray-700">2. Saisissez le code affiché :</label>
+                        <input
+                            id="totpCode"
+                            ref="totpCode"
+                            v-model="totpCode"
+                            required
+                            inputmode="numeric"
+                            autocomplete="one-time-code"
+                            placeholder="123456"
+                            class="block w-40 rounded-md border-gray-300 shadow-sm tracking-widest"
+                        />
+                        <div class="flex gap-3">
+                            <button type="submit" :disabled="isBusy" class="rounded-md bg-club-navy px-4 py-2 text-sm font-medium text-white hover:bg-opacity-90 disabled:opacity-50">
+                                Activer
+                            </button>
+                            <button type="button" @click="cancelTotpSetup" class="rounded-md border px-4 py-2 text-sm font-medium">Annuler</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div v-else class="mt-4">
+                    <button @click="startTotpSetup" :disabled="isBusy" class="rounded-md bg-club-navy px-4 py-2 text-sm font-medium text-white hover:bg-opacity-90 disabled:opacity-50">
+                        Configurer
+                    </button>
+                </div>
+            </section>
+
+            <!-- WebAuthn -->
+            <section class="mb-6 rounded-xl bg-white p-6 shadow">
+                <h2 class="font-semibold">Clés de sécurité</h2>
+                <p class="mt-1 text-sm text-gray-600">
+                    Une clé USB ou NFC, ou le déverrouillage de l'appareil (Windows Hello, Touch ID, empreinte…).
+                </p>
+
+                <ul v-if="mfa.webAuthnCredentials.length" class="mt-4 divide-y border-y text-sm">
+                    <li v-for="credential in mfa.webAuthnCredentials" :key="credential.credentialGuid" class="flex items-center justify-between py-2">
+                        <div>
+                            <span class="font-medium">{{ credential.name }}</span>
+                            <span class="block text-xs text-gray-500">
+                                Ajoutée le {{ formatDate(credential.createdAtUtc) }} · dernière utilisation : {{ formatDate(credential.lastUsedAtUtc) }}
+                            </span>
+                        </div>
+                        <button @click="removeSecurityKey(credential)" :disabled="isBusy" class="text-club-red hover:underline">Supprimer</button>
+                    </li>
+                </ul>
+
+                <form v-if="webAuthnSupported" @submit.prevent="addSecurityKey" class="mt-4 flex flex-wrap items-center gap-3">
+                    <input
+                        v-model="newKeyName"
+                        maxlength="100"
+                        placeholder="Nom de la clé (ex. Clé USB)"
+                        class="flex-1 rounded-md border-gray-300 text-sm shadow-sm"
+                    />
+                    <button type="submit" :disabled="isBusy" class="rounded-md bg-club-navy px-4 py-2 text-sm font-medium text-white hover:bg-opacity-90 disabled:opacity-50">
+                        Ajouter une clé
+                    </button>
+                </form>
+                <p v-else class="mt-4 text-sm text-gray-500">Ce navigateur ne prend pas en charge les clés de sécurité.</p>
+            </section>
+
+            <!-- Recovery codes -->
+            <section v-if="mfa.mfaEnabled" class="rounded-xl bg-white p-6 shadow">
+                <h2 class="font-semibold">Codes de secours</h2>
+                <p class="mt-1 text-sm text-gray-600">
+                    {{ mfa.recoveryCodesRemaining }} code(s) inutilisé(s). Si vous les avez perdus ou presque tous utilisés,
+                    générez-en de nouveaux : les anciens cesseront de fonctionner.
+                </p>
+                <button @click="regenerateRecoveryCodes" :disabled="isBusy" class="mt-4 rounded-md border px-4 py-2 text-sm font-medium">
+                    Générer de nouveaux codes
+                </button>
+            </section>
+        </template>
+
+        <!-- Password confirmation -->
+        <div v-if="passwordPrompt" class="fixed inset-0 flex items-center justify-center bg-black/40 px-4" @keydown.esc="closePrompt">
+            <form @submit.prevent="submitPrompt" class="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-xl">
+                <h2 class="font-semibold">{{ passwordPrompt.title }}</h2>
+                <div>
+                    <label for="promptPassword" class="block text-sm text-gray-700">Confirmez avec votre mot de passe</label>
+                    <input
+                        id="promptPassword"
+                        ref="promptPassword"
+                        v-model="promptPassword"
+                        type="password"
+                        required
+                        autocomplete="current-password"
+                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm"
+                    />
+                </div>
+                <p v-if="promptError" class="text-sm text-club-red">{{ promptError }}</p>
+                <div class="flex justify-end gap-3">
+                    <button type="button" @click="closePrompt" class="rounded-md border px-4 py-2 text-sm font-medium">Annuler</button>
+                    <button type="submit" :disabled="isBusy" class="rounded-md bg-club-red px-4 py-2 text-sm font-medium text-white hover:bg-opacity-90 disabled:opacity-50">
+                        {{ passwordPrompt.confirmLabel }}
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="../js/vendor/vue.global.prod.js"></script>
+    <script src="../js/api-client.js"></script>
+    <script src="../js/webauthn.js"></script>
+    <script src="../js/pages/account.js"></script>
+</body>
+</html>

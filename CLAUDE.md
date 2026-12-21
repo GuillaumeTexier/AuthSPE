@@ -8,7 +8,7 @@ AuthSPE is a centralized user-management and authentication tool for Stade Poite
 
 Scope from the spec: application management (name, url, client_id, client_secret, redirect URIs, user-modification webhook, guid), user management (nom, prenom, licence, email, hashed password, guid), OAuth 2.0 with JWT, SSO via cookies, REST API to search/create/modify users, login page, DDoS protection, optional MFA (TOTP, WebAuthn). **No groups or roles** — the only privilege is the `Users.IsAdmin` flag.
 
-Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT) and 3 (server-side SSO sessions, app-initiated logout) are done. Phase 4 (MFA), 5 (DDoS) and the webhook remain; back-channel logout and "revoke all sessions" were left out of Phase 3.
+Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT), 3 (server-side SSO sessions, app-initiated logout) and 4 (optional MFA: TOTP, WebAuthn, recovery codes) are done. Phase 5 (DDoS) and the webhook remain; back-channel logout and "revoke all sessions" were left out of Phase 3.
 
 ## Commands
 
@@ -23,7 +23,7 @@ docker compose up -d --build                            # migrations + API on :8
 docker compose run --rm authspe create-admin --email ... --first-name ... --last-name ...
 ```
 
-Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`; the JWT key is `secrets/signing-key.pem` (gitignored), mounted read-only. Compose uses the host's existing `sqlserver2025` container (`host.docker.internal,1434`). Its data folder is a Windows bind mount where SQL Server on Linux cannot create databases (OS error 31): the AuthSPE database files live in `/var/opt/mssql/authspe` inside that container instead.
+Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`; the JWT key `secrets/signing-key.pem` and the MFA key `secrets/mfa-encryption.key` (both gitignored) are mounted read-only. Compose uses the host's existing `sqlserver2025` container (`host.docker.internal,1434`). Its data folder is a Windows bind mount where SQL Server on Linux cannot create databases (OS error 31): the AuthSPE database files live in `/var/opt/mssql/authspe` inside that container instead.
 
 ## Architecture
 
@@ -34,4 +34,5 @@ Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`;
   - `ClientBearer` — `client_credentials` tokens (`aud=authspe-api`), app must be active with `AllowUserApi`.
   - `UserAccess` — user tokens issued to apps (`aud=client_id`), only for `/oauth/userinfo`.
   Authorization codes are stored hashed (SHA-256), single-use, 60 s, PKCE S256 mandatory, exact redirect_uri match.
+- **MFA** (`Auth/Mfa/`, `Services/MfaService.cs`, migration V013): optional second factor after the password. If `sp_UserMfa_GetStatus` says enabled, login opens no session but a pending login (`__Host-authspe_mfa` cookie, hashed in `dbo.MfaChallenges`, 5 min, 5 attempts); `/api/auth/mfa/*` opens the session. TOTP and Base32 are hand-written (`Totp`, `Base32`); secrets AES-GCM-encrypted by `MfaSecretProtector` with a key file (`Mfa:EncryptionKeyPath`, never in appsettings); replay blocked by `sp_UserTotp_UseStep`. WebAuthn via Fido2NetLib (`IFido2`, RP = host of `Jwt:Issuer`), options JSON kept in `MfaChallenges`. Recovery codes: 80-bit, SHA-256. Self-service in `AccountController` (`/api/account/mfa`, password required to remove a factor); admin reset `POST /api/users/{guid}/mfa/reset`.
 - **Frontend** (`frontend/`): static HTML pages each mounting a small Vue 3 app (vendored `js/vendor/vue.global.prod.js`), `js/api-client.js` wraps fetch (401 → login page with `returnUrl`). Tailwind CLI generates `css/tailwind.css`. Style inspired by www.stadepoitevin-escrime.fr.

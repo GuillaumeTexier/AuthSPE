@@ -15,6 +15,7 @@
             </div>
             <nav class="text-sm flex items-center gap-4">
                 <a href="./applications.html" class="text-club-navy hover:underline">Applications</a>
+                <a href="./account.html" class="text-club-navy hover:underline">Mon compte</a>
                 <span v-if="currentUser" class="text-gray-500">{{ currentUser.firstName }} {{ currentUser.lastName }}</span>
                 <button @click="logout" class="text-club-red hover:underline">Déconnexion</button>
             </nav>
@@ -77,6 +78,7 @@
                         <th class="py-2">Licence</th>
                         <th class="py-2">Actif</th>
                         <th class="py-2">Admin</th>
+                        <th class="py-2">MFA</th>
                         <th class="py-2"></th>
                     </tr>
                 </thead>
@@ -97,13 +99,18 @@
                                 <span class="sr-only">Administrateur</span>
                             </label>
                         </td>
+                        <td class="py-2">
+                            <span v-if="user.mfaEnabled" class="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">Activée</span>
+                            <span v-else class="text-gray-400">—</span>
+                        </td>
                         <td class="py-2 text-right space-x-3">
                             <button @click="startEdit(user)" class="text-club-navy hover:underline">Modifier</button>
+                            <button v-if="user.mfaEnabled" @click="resetMfa(user)" class="text-club-navy hover:underline">Réinitialiser la MFA</button>
                             <button v-if="user.isActive && !(currentUser && user.userGuid === currentUser.userGuid)" @click="removeUser(user)" class="text-club-red hover:underline">Désactiver</button>
                         </td>
                     </tr>
                     <tr v-if="!users.length">
-                        <td colspan="6" class="py-6 text-center text-gray-400">Aucun utilisateur.</td>
+                        <td colspan="7" class="py-6 text-center text-gray-400">Aucun utilisateur.</td>
                     </tr>
                 </tbody>
             </table>

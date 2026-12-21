@@ -18,12 +18,15 @@
                 <p class="text-gray-700">
                     Vous êtes connecté en tant que <strong>{{ connectedUser.firstName }} {{ connectedUser.lastName }}</strong>.
                 </p>
+                <a href="./account.html" class="block w-full rounded-md bg-club-navy py-2 text-white font-medium hover:bg-opacity-90">
+                    Mon compte
+                </a>
                 <button type="button" @click="logout" class="w-full rounded-md border py-2 font-medium">
                     Se déconnecter
                 </button>
             </div>
 
-            <form v-else @submit.prevent="submitLogin" class="space-y-4">
+            <form v-else-if="step === 'password'" @submit.prevent="submitLogin" class="space-y-4">
                 <p v-if="loggedOut" class="rounded-md bg-gray-100 px-3 py-2 text-sm text-gray-700">
                     Vous avez été déconnecté.
                 </p>
@@ -71,11 +74,82 @@
                     {{ isSubmitting ? "Connexion..." : "Se connecter" }}
                 </button>
             </form>
+
+            <div v-else class="space-y-4">
+                <p class="text-sm text-gray-700">Vérification en deux étapes : confirmez qu'il s'agit bien de vous.</p>
+
+                <p v-if="!offersWebAuthn && !offersTotp && !offersRecovery" class="text-sm text-club-red">
+                    Ce navigateur ne prend pas en charge les clés de sécurité. Utilisez un autre navigateur, ou
+                    demandez à un administrateur de réinitialiser votre vérification en deux étapes.
+                </p>
+
+                <button
+                    v-if="offersWebAuthn"
+                    type="button"
+                    @click="useSecurityKey"
+                    :disabled="isSubmitting"
+                    class="w-full rounded-md bg-club-navy py-2 text-white font-medium hover:bg-opacity-90 disabled:opacity-50"
+                >
+                    Utiliser ma clé de sécurité
+                </button>
+
+                <p v-if="offersWebAuthn && (offersTotp || offersRecovery)" class="text-center text-xs uppercase text-gray-400">ou</p>
+
+                <form v-if="offersTotp || offersRecovery" @submit.prevent="submitCode" class="space-y-4">
+                    <div>
+                        <label for="code" class="block text-sm font-medium text-gray-700">
+                            {{ codeMode === "totp" ? "Code de l'application d'authentification" : "Code de secours" }}
+                        </label>
+                        <input
+                            id="code"
+                            ref="code"
+                            v-model="code"
+                            required
+                            autocomplete="one-time-code"
+                            :inputmode="codeMode === 'totp' ? 'numeric' : 'text'"
+                            :placeholder="codeMode === 'totp' ? '123456' : 'XXXX-XXXX-XXXX-XXXX'"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm tracking-widest focus:border-club-navy focus:ring-club-navy"
+                        />
+                    </div>
+
+                    <button
+                        type="submit"
+                        :disabled="isSubmitting"
+                        :class="offersWebAuthn ? 'border text-club-navy' : 'bg-club-navy text-white hover:bg-opacity-90'"
+                        class="w-full rounded-md py-2 font-medium disabled:opacity-50"
+                    >
+                        {{ isSubmitting ? "Vérification..." : "Valider" }}
+                    </button>
+                </form>
+
+                <p v-if="errorMessage" class="text-sm text-club-red">{{ errorMessage }}</p>
+
+                <div class="flex justify-between text-sm">
+                    <button type="button" @click="backToPassword" class="text-gray-500 hover:underline">Retour</button>
+                    <button
+                        v-if="offersRecovery && codeMode === 'totp' && offersTotp"
+                        type="button"
+                        @click="switchCodeMode('recovery')"
+                        class="text-club-navy hover:underline"
+                    >
+                        Utiliser un code de secours
+                    </button>
+                    <button
+                        v-if="codeMode === 'recovery' && offersTotp"
+                        type="button"
+                        @click="switchCodeMode('totp')"
+                        class="text-club-navy hover:underline"
+                    >
+                        Utiliser l'application
+                    </button>
+                </div>
+            </div>
         </div>
     </div>
 
     <script src="../js/vendor/vue.global.prod.js"></script>
     <script src="../js/api-client.js"></script>
+    <script src="../js/webauthn.js"></script>
     <script src="../js/pages/login.js"></script>
 </body>
 </html>

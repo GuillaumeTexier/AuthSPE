@@ -181,6 +181,7 @@ public sealed class UserRepository(ISqlConnectionFactory connectionFactory) : IU
             Email = reader.GetString(reader.GetOrdinal("Email")),
             IsActive = reader.GetBoolean(reader.GetOrdinal("IsActive")),
             IsAdmin = reader.GetBoolean(reader.GetOrdinal("IsAdmin")),
+            MfaEnabled = reader.GetBoolean(reader.GetOrdinal("MfaEnabled")),
             CreatedAtUtc = reader.GetDateTime(reader.GetOrdinal("CreatedAtUtc")),
             ModifiedAtUtc = reader.IsDBNull(reader.GetOrdinal("ModifiedAtUtc")) ? null : reader.GetDateTime(reader.GetOrdinal("ModifiedAtUtc"))
         };

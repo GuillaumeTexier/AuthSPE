@@ -8,6 +8,7 @@ public sealed record UserDto(
     string Email,
     bool IsActive,
     bool IsAdmin,
+    bool MfaEnabled,
     DateTime CreatedAtUtc,
     DateTime? ModifiedAtUtc);
 
@@ -38,14 +39,24 @@ public sealed record SetUserAdminRequest(bool IsAdmin);
 /// </summary>
 public sealed record LoginRequest(string Email, string Password, string? ReturnUrl = null, bool RememberMe = false);
 
-/// <summary>RedirectUrl is the validated ReturnUrl, or null when absent or unsafe.</summary>
+/// <summary>
+/// Signed in: the user and RedirectUrl (the validated ReturnUrl, or null when absent or unsafe).
+/// Second factor awaited: only MfaRequired and MfaMethods ("totp", "webauthn", "recovery"); the
+/// user fields stay null until the second step succeeds.
+/// </summary>
 public sealed record LoginResponse(
-    Guid UserGuid,
-    string FirstName,
-    string LastName,
-    string Email,
+    Guid? UserGuid,
+    string? FirstName,
+    string? LastName,
+    string? Email,
     bool IsAdmin,
-    string? RedirectUrl);
+    string? RedirectUrl,
+    bool MfaRequired = false,
+    IReadOnlyList<string>? MfaMethods = null)
+{
+    public static LoginResponse MfaPending(IReadOnlyList<string> methods) =>
+        new(null, null, null, null, false, null, MfaRequired: true, MfaMethods: methods);
+}
 
 public sealed record CurrentUserResponse(
     Guid UserGuid,

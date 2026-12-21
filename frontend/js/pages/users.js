@@ -95,6 +95,21 @@ Vue.createApp({
         async logout() {
             await AuthSpeApi.logout();
         },
+        async resetMfa(user) {
+            const question = `Réinitialiser la vérification en deux étapes de ${user.firstName} ${user.lastName} ?\n\n`
+                + "Son application d'authentification, ses clés de sécurité et ses codes de secours seront supprimés : "
+                + "son mot de passe suffira de nouveau pour se connecter.";
+            if (!window.confirm(question)) {
+                return;
+            }
+            this.errorMessage = "";
+            try {
+                await AuthSpeApi.resetUserMfa(user.userGuid);
+                await this.reload();
+            } catch (error) {
+                this.errorMessage = error.message;
+            }
+        },
         async removeUser(user) {
             if (!window.confirm(`Désactiver ${user.firstName} ${user.lastName} ?`)) {
                 return;

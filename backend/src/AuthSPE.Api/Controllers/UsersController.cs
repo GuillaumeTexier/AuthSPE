@@ -13,7 +13,7 @@ namespace AuthSPE.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthConstants.AdminOrUserApiPolicy)]
 [Route("api/users")]
-public sealed class UsersController(IUserService userService) : ControllerBase
+public sealed class UsersController(IUserService userService, MfaService mfaService) : ControllerBase
 {
     [HttpPost]
     public async Task<ActionResult<CreateUserResponse>> Create(CreateUserRequest request, CancellationToken cancellationToken)
@@ -75,6 +75,20 @@ public sealed class UsersController(IUserService userService) : ControllerBase
 
         var updated = await userService.SetAdminAsync(userGuid, request.IsAdmin, cancellationToken);
         return updated ? NoContent() : NotFound();
+    }
+
+    /// <summary>Lost phone or key: removes every second factor of the user (TOTP, keys, recovery codes).</summary>
+    [HttpPost("{userGuid:guid}/mfa/reset")]
+    [Authorize(Policy = AuthConstants.AdminPolicy)]
+    public async Task<IActionResult> ResetMfa(Guid userGuid, CancellationToken cancellationToken)
+    {
+        if (await userService.GetByGuidAsync(userGuid, cancellationToken) is null)
+        {
+            return NotFound();
+        }
+
+        await mfaService.ResetAsync(userGuid, cancellationToken);
+        return NoContent();
     }
 
     [HttpDelete("{userGuid:guid}")]

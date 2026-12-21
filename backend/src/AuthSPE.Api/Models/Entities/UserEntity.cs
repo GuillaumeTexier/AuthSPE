@@ -10,6 +10,7 @@ public sealed class UserEntity
     public string Email { get; set; } = string.Empty;
     public bool IsActive { get; set; }
     public bool IsAdmin { get; set; }
+    public bool MfaEnabled { get; set; }
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? ModifiedAtUtc { get; set; }
 }
