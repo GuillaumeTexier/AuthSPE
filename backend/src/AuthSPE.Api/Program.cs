@@ -3,6 +3,7 @@ using AuthSPE.Api.Auth.Mfa;
 using AuthSPE.Api.Auth.Protection;
 using AuthSPE.Api.Data;
 using AuthSPE.Api.Data.Repositories;
+using AuthSPE.Api.OpenApi;
 using AuthSPE.Api.Services;
 using AuthSPE.Api.Webhooks;
 using Microsoft.Extensions.FileProviders;
@@ -14,7 +15,7 @@ var isCreateAdmin = args is [AdminBootstrap.CommandName, ..];
 var builder = WebApplication.CreateBuilder(isCreateAdmin ? [] : args);
 
 builder.Services.AddControllers();
-builder.Services.AddOpenApi();
+builder.Services.AddAuthSpeOpenApi();
 
 builder.Services.AddSingleton<ISqlConnectionFactory, SqlServerConnectionFactory>();
 builder.Services.AddScoped<IApplicationRepository, ApplicationRepository>();
@@ -35,9 +36,10 @@ if (isCreateAdmin)
     return await AdminBootstrap.RunAsync(app.Services, args[1..]);
 }
 
-if (app.Environment.IsDevelopment())
+// API reference: /openapi/v1.json and /scalar, in Development or when ApiDocs:Enabled is true.
+if (app.IsApiReferenceEnabled())
 {
-    app.MapOpenApi();
+    app.MapAuthSpeApiReference();
 }
 
 // Real client IP, security headers, request limits and timeouts: before static files, which are

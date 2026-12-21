@@ -2,7 +2,9 @@ using AuthSPE.Api.Auth;
 using AuthSPE.Api.Auth.Mfa;
 using AuthSPE.Api.Auth.Protection;
 using AuthSPE.Api.Models.Dtos;
+using AuthSPE.Api.OpenApi;
 using AuthSPE.Api.Services;
+using Fido2NetLib;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -16,6 +18,7 @@ namespace AuthSPE.Api.Controllers;
 /// When the user has MFA, the password only opens a pending login (MFA cookie): the session is
 /// opened by one of the /mfa/* endpoints once the second factor is checked.
 /// </summary>
+[Tags(ApiTags.Login)]
 [ApiController]
 [Route("api/auth")]
 public sealed class AuthController(
@@ -24,6 +27,10 @@ public sealed class AuthController(
     SessionManager sessionManager,
     IOptions<MfaOptions> mfaOptions) : ControllerBase
 {
+    [EndpointSummary("Se connecter avec email et mot de passe")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [EndpointDescription("Sans MFA : ouvre la session SSO (cookie `__Host-authspe_session`). Avec MFA : `mfaRequired` vaut `true`, `mfaMethods` liste les méthodes possibles, et la connexion se termine par l'un des points d'entrée `/api/auth/mfa/*` (cookie de connexion en attente, 5 min).")]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [HttpPost("login")]
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> Login(LoginRequest request, CancellationToken cancellationToken)
@@ -51,6 +58,10 @@ public sealed class AuthController(
         return Ok(SignedIn(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin, request.ReturnUrl));
     }
 
+    [EndpointSummary("Second facteur : code de l'application d'authentification")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [HttpPost("mfa/totp")]
     [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> MfaTotp(MfaCodeRequest request, CancellationToken cancellationToken)
@@ -59,6 +70,11 @@ public sealed class AuthController(
         return await FinishMfaLoginAsync(outcome, request.ReturnUrl, "Code incorrect.", cancellationToken);
     }
 
+    [EndpointSummary("Second facteur : code de secours")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [EndpointDescription("Chaque code ne sert qu'une fois.")]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [HttpPost("mfa/recovery")]
     [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> MfaRecovery(MfaCodeRequest request, CancellationToken cancellationToken)
@@ -68,6 +84,10 @@ public sealed class AuthController(
     }
 
     /// <summary>WebAuthn assertion options (JSON as expected by navigator.credentials.get, binary fields in base64url).</summary>
+    [EndpointSummary("Second facteur : options de la clé de sécurité")]
+    [EndpointDescription("Options à passer à `navigator.credentials.get()` (champs binaires en base64url).")]
+    [ProducesResponseType<AssertionOptions>(StatusCodes.Status200OK, "application/json")]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [HttpPost("mfa/webauthn/options")]
     [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<IActionResult> MfaWebAuthnOptions(CancellationToken cancellationToken)
@@ -76,6 +96,10 @@ public sealed class AuthController(
         return options is null ? MfaExpired() : Content(options.ToJson(), "application/json");
     }
 
+    [EndpointSummary("Second facteur : clé de sécurité (WebAuthn)")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [HttpPost("mfa/webauthn")]
     [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> MfaWebAuthn(MfaWebAuthnLoginRequest request, CancellationToken cancellationToken)
@@ -84,6 +108,9 @@ public sealed class AuthController(
         return await FinishMfaLoginAsync(outcome, request.ReturnUrl, "La clé de sécurité n'a pas été reconnue.", cancellationToken);
     }
 
+    [EndpointSummary("Se déconnecter")]
+    [EndpointDescription("Ferme la session SSO. Une application cliente utilise plutôt `GET /oauth/logout`.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
     [HttpPost("logout")]
     public async Task<IActionResult> Logout(CancellationToken cancellationToken)
     {
@@ -92,6 +119,7 @@ public sealed class AuthController(
         return NoContent();
     }
 
+    [EndpointSummary("Utilisateur connecté")]
     [HttpGet("me")]
     [Authorize(Policy = AuthConstants.SessionPolicy)]
     public async Task<ActionResult<CurrentUserResponse>> Me(CancellationToken cancellationToken)

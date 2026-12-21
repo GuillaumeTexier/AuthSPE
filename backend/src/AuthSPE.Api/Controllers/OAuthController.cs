@@ -1,6 +1,9 @@
+using System.ComponentModel;
 using System.Text;
 using AuthSPE.Api.Auth;
 using AuthSPE.Api.Data.Repositories;
+using AuthSPE.Api.Models.Dtos;
+using AuthSPE.Api.OpenApi;
 using AuthSPE.Api.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -16,6 +19,8 @@ namespace AuthSPE.Api.Controllers;
 /// (RFC 7636) for user sign-in, and client_credentials for applications calling the user API.
 /// No [ApiController]: errors must follow the OAuth formats, not ProblemDetails.
 /// </summary>
+[Tags(ApiTags.OAuth)]
+[ApiExplorerSettings(IgnoreApi = false)] // Listed in the API reference without [ApiController].
 [Route("oauth")]
 public sealed class OAuthController(
     IApplicationRepository applicationRepository,
@@ -28,14 +33,18 @@ public sealed class OAuthController(
 {
     private const string LoginPagePath = "/pages/login.html";
 
+    [EndpointSummary("Connecter un utilisateur (Authorization Code + PKCE)")]
+    [EndpointDescription("À ouvrir dans le navigateur de l'utilisateur, pas à appeler en direct. Si l'utilisateur n'a pas de session, il passe par la page de connexion d'AuthSPE (et son second facteur), puis revient ici. AuthSPE redirige ensuite vers `redirect_uri` avec `code` et `state`, ou avec `error` (`unsupported_response_type`, `invalid_request`).\n\nTant que `client_id` et `redirect_uri` ne sont pas reconnus, l'erreur est affichée à l'utilisateur (texte brut, code 400) et rien n'est redirigé.")]
+    [ProducesResponseType(StatusCodes.Status302Found)]
+    [ProducesResponseType<string>(StatusCodes.Status400BadRequest, "text/plain")]
     [HttpGet("authorize")]
     public async Task<IActionResult> Authorize(
-        [FromQuery(Name = "response_type")] string? responseType,
-        [FromQuery(Name = "client_id")] string? clientId,
-        [FromQuery(Name = "redirect_uri")] string? redirectUri,
-        [FromQuery(Name = "state")] string? state,
-        [FromQuery(Name = "code_challenge")] string? codeChallenge,
-        [FromQuery(Name = "code_challenge_method")] string? codeChallengeMethod,
+        [FromQuery(Name = "response_type"), Description("Toujours `code`.")] string? responseType,
+        [FromQuery(Name = "client_id"), Description("client_id de l'application.")] string? clientId,
+        [FromQuery(Name = "redirect_uri"), Description("Adresse de retour, identique à l'une de celles déclarées pour l'application.")] string? redirectUri,
+        [FromQuery(Name = "state"), Description("Valeur aléatoire renvoyée telle quelle sur redirect_uri, à comparer contre le CSRF.")] string? state,
+        [FromQuery(Name = "code_challenge"), Description("SHA-256 du code_verifier, encodé en base64url sans remplissage (43 caractères).")] string? codeChallenge,
+        [FromQuery(Name = "code_challenge_method"), Description("Toujours `S256`.")] string? codeChallengeMethod,
         CancellationToken cancellationToken)
     {
         // RFC 6749 §4.1.2.1: as long as the client and its redirect_uri are not trusted, the error is
@@ -90,6 +99,11 @@ public sealed class OAuthController(
         return RedirectToClient(redirectUri, state, ("code", code));
     }
 
+    [EndpointSummary("Obtenir un jeton d'accès")]
+    [EndpointDescription("`authorization_code` : échange le code reçu sur `redirect_uri` contre un jeton utilisateur (`aud` = `client_id`, claims `sub`, `email`, `given_name`, `family_name`, `licence`). Le code est à usage unique et valable 60 s ; présenté avec un mauvais client, une mauvaise `redirect_uri` ou un mauvais `code_verifier`, il est perdu.\n\n`client_credentials` : jeton d'application (`aud` = `authspe-api`) pour l'API utilisateurs.\n\nPas de refresh token : en demander un nouveau à l'expiration.")]
+    [ProducesResponseType<OAuthTokenResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<OAuthErrorResponse>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<OAuthErrorResponse>(StatusCodes.Status401Unauthorized)]
     [HttpPost("token")]
     [Consumes("application/x-www-form-urlencoded")]
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
@@ -132,11 +146,14 @@ public sealed class OAuthController(
     /// declared for it, or to the login page otherwise. GET, so that an application can simply
     /// redirect the browser here; a third-party link can at worst sign the user out.
     /// </summary>
+    [EndpointSummary("Déconnecter l'utilisateur")]
+    [EndpointDescription("À ouvrir dans le navigateur. Ferme la session SSO d'AuthSPE, puis renvoie vers `post_logout_redirect_uri` si elle correspond à l'URL de l'application ou à l'une de ses adresses de retour, sinon vers la page de connexion. Les autres applications où l'utilisateur est connecté gardent leur propre session.")]
+    [ProducesResponseType(StatusCodes.Status302Found)]
     [HttpGet("logout")]
     public async Task<IActionResult> Logout(
-        [FromQuery(Name = "client_id")] string? clientId,
-        [FromQuery(Name = "post_logout_redirect_uri")] string? postLogoutRedirectUri,
-        [FromQuery(Name = "state")] string? state,
+        [FromQuery(Name = "client_id"), Description("client_id de l'application, nécessaire pour revenir vers elle.")] string? clientId,
+        [FromQuery(Name = "post_logout_redirect_uri"), Description("Où renvoyer l'utilisateur : l'URL de l'application ou l'une de ses adresses de retour.")] string? postLogoutRedirectUri,
+        [FromQuery(Name = "state"), Description("Valeur renvoyée telle quelle avec la redirection.")] string? state,
         CancellationToken cancellationToken)
     {
         await sessionManager.SignOutAsync(HttpContext, cancellationToken);
@@ -153,6 +170,9 @@ public sealed class OAuthController(
         return Redirect($"{LoginPagePath}?loggedOut=1");
     }
 
+    [EndpointSummary("Profil de l'utilisateur")]
+    [EndpointDescription("Avec le jeton utilisateur obtenu par `authorization_code`. Les mêmes informations figurent dans les claims du jeton.")]
+    [ProducesResponseType<UserInfoResponse>(StatusCodes.Status200OK)]
     [HttpGet("userinfo")]
     [Authorize(Policy = AuthConstants.UserInfoPolicy)]
     public async Task<IActionResult> UserInfo(CancellationToken cancellationToken)
@@ -168,14 +188,7 @@ public sealed class OAuthController(
             return Unauthorized();
         }
 
-        return Ok(new
-        {
-            sub = user.UserGuid,
-            email = user.Email,
-            given_name = user.FirstName,
-            family_name = user.LastName,
-            licence = user.LicenceNumber
-        });
+        return Ok(new UserInfoResponse(user.UserGuid, user.Email, user.FirstName, user.LastName, user.LicenceNumber));
     }
 
     private async Task<IActionResult> ExchangeAuthorizationCodeAsync(IFormCollection form, string clientId, CancellationToken cancellationToken)
@@ -259,12 +272,8 @@ public sealed class OAuthController(
         Content = $"Connexion impossible : {message}\nContactez l'administrateur de l'application qui vous a redirigé ici."
     };
 
-    private OkObjectResult TokenResponse(IssuedToken token) => Ok(new
-    {
-        access_token = token.Token,
-        token_type = "Bearer",
-        expires_in = token.ExpiresInSeconds
-    });
+    private OkObjectResult TokenResponse(IssuedToken token) =>
+        Ok(new OAuthTokenResponse(token.Token, "Bearer", token.ExpiresInSeconds));
 
     private ObjectResult TokenError(string error, string description, int statusCode = StatusCodes.Status400BadRequest, bool usedBasicAuth = false)
     {
@@ -273,6 +282,6 @@ public sealed class OAuthController(
             Response.Headers.WWWAuthenticate = "Basic realm=\"AuthSPE\"";
         }
 
-        return StatusCode(statusCode, new { error, error_description = description });
+        return StatusCode(statusCode, new OAuthErrorResponse(error, description));
     }
 }

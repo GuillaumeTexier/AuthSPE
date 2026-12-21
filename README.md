@@ -40,6 +40,15 @@ Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/auths
 5. Lancer l'API en HTTPS (le cookie de session `__Host-` et l'issuer l'exigent) : `dotnet run --launch-profile https`, puis ouvrir https://localhost:7214
 6. Tests : `dotnet test backend/AuthSPE.slnx`
 
+## Documentation de l'API (Scalar)
+
+Référence interactive de l'API pour les développeurs des applications du club : https://localhost:7214/scalar (document OpenAPI 3.1 brut : `/openapi/v1.json`).
+
+- **Contenu** : guide d'intégration, points d'entrée OAuth 2.0 et de découverte, API utilisateurs et applications, endpoints internes des pages AuthSPE (signalés comme tels), schémas, et le webhook de modification d'un utilisateur (section « Webhooks »). Les textes sont dans les contrôleurs (`[EndpointSummary]`, `[EndpointDescription]`, `[Description]` sur les DTO) et dans `backend/src/AuthSPE.Api/OpenApi/`.
+- **Essayer une requête** : schéma `clientCredentials` avec le `client_id` et le `client_secret` d'une application cochée « Autoriser l'API utilisateurs » pour `/api/users` ; pour les endpoints réservés aux administrateurs, se connecter à AuthSPE dans le même navigateur (le cookie de session est envoyé automatiquement).
+- **Exposition** : toujours en développement ; ailleurs seulement si `ApiDocs:Enabled` vaut `true` (`AUTHSPE_API_DOCS=true` avec Docker). La page n'expose aucune donnée, mais elle décrit toute la surface de l'API : ne l'activer en production que si c'est voulu.
+- **Sécurité** : la page Scalar a sa propre Content-Security-Policy, avec un nonce par requête pour ses scripts ; les autres pages gardent la politique stricte. Télémétrie, assistant IA, liens vers des services tiers et barre d'outils promotionnelle de Scalar sont désactivés.
+
 ## OAuth 2.0 / JWT (Phase 2)
 
 | Point d'entrée | Rôle |
@@ -55,7 +64,7 @@ Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/auths
 - **API utilisateurs** (`/api/users`) : recherche, création et modification pour les administrateurs et pour les applications cochées « Autoriser l'API utilisateurs » (jeton `client_credentials`). Mot de passe, droits d'admin et désactivation : administrateurs seulement. `/api/applications` : administrateurs seulement.
 - **Administrateurs** : colonne `Users.IsAdmin`, gérée depuis la page Utilisateurs. Pas de groupes ni de rôles.
 - **Clé de signature** : fichier PEM RSA désigné par `Jwt:SigningKeyPath`. En développement, elle est générée automatiquement dans `backend/src/AuthSPE.Api/App_Data/keys/` (ignoré par git). En production, la générer (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out signing-key.pem`), la placer hors du dépôt et définir `Jwt__SigningKeyPath` et `Jwt__Issuer` (URL publique d'AuthSPE).
-- Exemples de requêtes : `backend/src/AuthSPE.Api/AuthSPE.Api.http`.
+- Exemples de requêtes : `backend/src/AuthSPE.Api/AuthSPE.Api.http`, ou la documentation interactive `/scalar` (voir « Documentation de l'API »).
 
 ## SSO (Phase 3)
 

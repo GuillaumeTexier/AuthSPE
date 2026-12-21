@@ -1,3 +1,5 @@
+using AuthSPE.Api.OpenApi;
+
 namespace AuthSPE.Api.Auth.Protection;
 
 public static class ProtectionApplicationBuilderExtensions
@@ -5,6 +7,7 @@ public static class ProtectionApplicationBuilderExtensions
     /// <summary>
     /// Content-Security-Policy of the pages. 'unsafe-eval': Vue compiles the in-DOM templates at run
     /// time. data: images: the TOTP QR code. No inline script or style anywhere in the frontend.
+    /// The Scalar API reference (/scalar) has its own, see ApiReferenceExtensions.
     /// </summary>
     public const string ContentSecurityPolicy =
         "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
@@ -29,7 +32,7 @@ public static class ProtectionApplicationBuilderExtensions
                 var headers = context.Response.Headers;
                 headers.XContentTypeOptions = "nosniff";
                 headers.XFrameOptions = "DENY";
-                headers.ContentSecurityPolicy = ContentSecurityPolicy;
+                headers.ContentSecurityPolicy = ApiReferenceExtensions.ContentSecurityPolicyFor(context) ?? ContentSecurityPolicy;
                 headers["Referrer-Policy"] = "no-referrer";
                 return Task.CompletedTask;
             });
