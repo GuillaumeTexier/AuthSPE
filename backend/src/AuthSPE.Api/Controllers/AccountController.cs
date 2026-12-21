@@ -1,4 +1,5 @@
 using AuthSPE.Api.Auth;
+using AuthSPE.Api.Auth.Protection;
 using AuthSPE.Api.Models.Dtos;
 using AuthSPE.Api.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -81,10 +82,10 @@ public sealed class AccountController(IUserService userService, MfaService mfaSe
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
     public async Task<IActionResult> DisableTotp(PasswordConfirmationRequest request, CancellationToken cancellationToken)
     {
-        var user = await CurrentUserWithPasswordAsync(request.Password, cancellationToken);
+        var (user, refusal) = await CurrentUserWithPasswordAsync(request.Password, cancellationToken);
         if (user is null)
         {
-            return WrongPassword();
+            return refusal!;
         }
 
         await mfaService.DisableTotpAsync(user.UserGuid, cancellationToken);
@@ -129,10 +130,10 @@ public sealed class AccountController(IUserService userService, MfaService mfaSe
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
     public async Task<IActionResult> DeleteWebAuthn(Guid credentialGuid, PasswordConfirmationRequest request, CancellationToken cancellationToken)
     {
-        var user = await CurrentUserWithPasswordAsync(request.Password, cancellationToken);
+        var (user, refusal) = await CurrentUserWithPasswordAsync(request.Password, cancellationToken);
         if (user is null)
         {
-            return WrongPassword();
+            return refusal!;
         }
 
         return await mfaService.DeleteWebAuthnCredentialAsync(user.UserGuid, credentialGuid, cancellationToken)
@@ -144,10 +145,10 @@ public sealed class AccountController(IUserService userService, MfaService mfaSe
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
     public async Task<ActionResult<MfaChangeResponse>> RegenerateRecoveryCodes(PasswordConfirmationRequest request, CancellationToken cancellationToken)
     {
-        var user = await CurrentUserWithPasswordAsync(request.Password, cancellationToken);
+        var (user, refusal) = await CurrentUserWithPasswordAsync(request.Password, cancellationToken);
         if (user is null)
         {
-            return WrongPassword();
+            return refusal!;
         }
 
         try
@@ -166,19 +167,30 @@ public sealed class AccountController(IUserService userService, MfaService mfaSe
     private async Task<UserDto?> CurrentUserAsync(CancellationToken cancellationToken) =>
         CurrentUserGuid() is { } userGuid ? await userService.GetByGuidAsync(userGuid, cancellationToken) : null;
 
-    /// <summary>The signed-in user, only if <paramref name="password"/> is their current password.</summary>
-    private async Task<UserDto?> CurrentUserWithPasswordAsync(string? password, CancellationToken cancellationToken)
+    /// <summary>
+    /// The signed-in user, only if <paramref name="password"/> is their current password; otherwise
+    /// the response to send. Wrong passwords count against the account lock like at sign-in, so a
+    /// stolen session cannot be used to guess the password.
+    /// </summary>
+    private async Task<(UserDto? User, ObjectResult? Refusal)> CurrentUserWithPasswordAsync(
+        string? password, CancellationToken cancellationToken)
     {
         var user = await CurrentUserAsync(cancellationToken);
         if (user is null || string.IsNullOrEmpty(password))
         {
-            return null;
+            return (null, WrongPassword());
         }
 
-        return await userService.VerifyCredentialsAsync(user.Email, password, cancellationToken) is { } verified
-               && verified.UserGuid == user.UserGuid
-            ? user
-            : null;
+        var check = await userService.VerifyCredentialsAsync(user.Email, password, cancellationToken);
+        if (check.Status == CredentialStatus.Locked)
+        {
+            Response.Headers.RetryAfter = ProtectionMessages.RetryAfterHeader(check.RetryAfter);
+            return (null, Problem(title: LoginProtectionService.LockedMessage(check.RetryAfter), statusCode: StatusCodes.Status429TooManyRequests));
+        }
+
+        return check.User is { } verified && verified.UserGuid == user.UserGuid
+            ? (user, null)
+            : (null, WrongPassword());
     }
 
     // 400, not 401: the session is valid, only the confirmation failed (no redirection to the login page).

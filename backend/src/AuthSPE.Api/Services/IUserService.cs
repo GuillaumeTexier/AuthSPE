@@ -23,8 +23,23 @@ public interface IUserService
     Task DeleteAsync(Guid userGuid, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Checks email and password. Returns the user (internal projection, never serialized) when the
-    /// account exists, is active and the password matches; otherwise null, whatever the reason.
+    /// Checks email and password, within the per-account lockout: a locked identifier is refused
+    /// without checking the password. Success carries the user (internal projection, never
+    /// serialized); Invalid does not say why (unknown, inactive or wrong password).
     /// </summary>
-    Task<UserAuthEntity?> VerifyCredentialsAsync(string email, string password, CancellationToken cancellationToken);
+    Task<CredentialCheck> VerifyCredentialsAsync(string email, string password, CancellationToken cancellationToken);
+}
+
+public enum CredentialStatus
+{
+    Success,
+    Invalid,
+
+    /// <summary>Too many recent failures on this identifier: try again after <see cref="CredentialCheck.RetryAfter"/>.</summary>
+    Locked
+}
+
+public sealed record CredentialCheck(CredentialStatus Status, UserAuthEntity? User = null, TimeSpan RetryAfter = default)
+{
+    public static readonly CredentialCheck Invalid = new(CredentialStatus.Invalid);
 }

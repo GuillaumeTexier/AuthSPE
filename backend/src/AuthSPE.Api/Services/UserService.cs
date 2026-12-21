@@ -4,7 +4,10 @@ using AuthSPE.Api.Models.Entities;
 
 namespace AuthSPE.Api.Services;
 
-public sealed class UserService(IUserRepository repository, IPasswordHasher passwordHasher) : IUserService
+public sealed class UserService(
+    IUserRepository repository,
+    IPasswordHasher passwordHasher,
+    LoginProtectionService loginProtection) : IUserService
 {
     private const string CurrentPasswordAlgorithm = "AspNetCoreIdentityV3";
 
@@ -81,15 +84,32 @@ public sealed class UserService(IUserRepository repository, IPasswordHasher pass
     public Task DeleteAsync(Guid userGuid, CancellationToken cancellationToken)
         => repository.DeleteAsync(userGuid, cancellationToken);
 
-    public async Task<UserAuthEntity?> VerifyCredentialsAsync(string email, string password, CancellationToken cancellationToken)
+    public async Task<CredentialCheck> VerifyCredentialsAsync(string email, string password, CancellationToken cancellationToken)
     {
-        var authEntity = await repository.GetByEmailForAuthAsync(email, cancellationToken);
-        if (authEntity is null || !authEntity.IsActive)
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
         {
-            return null;
+            return CredentialCheck.Invalid;
         }
 
-        return passwordHasher.Verify(authEntity.PasswordHash, password) ? authEntity : null;
+        if (await loginProtection.GetLockAsync(email, cancellationToken) is { } retryAfter)
+        {
+            return new CredentialCheck(CredentialStatus.Locked, RetryAfter: retryAfter);
+        }
+
+        // Unknown or inactive account: a hash is still checked (dummy), so that the response time
+        // does not tell which emails are registered.
+        var authEntity = await repository.GetByEmailForAuthAsync(email, cancellationToken);
+        var usable = authEntity is { IsActive: true };
+        var matches = await passwordHasher.VerifyAsync(usable ? authEntity!.PasswordHash : null, password, cancellationToken);
+
+        if (!usable || !matches)
+        {
+            await loginProtection.RegisterFailureAsync(email, cancellationToken);
+            return CredentialCheck.Invalid;
+        }
+
+        await loginProtection.ResetAsync(email, cancellationToken);
+        return new CredentialCheck(CredentialStatus.Success, authEntity);
     }
 
     private static UserDto ToDto(UserEntity entity) => new(

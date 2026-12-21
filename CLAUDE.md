@@ -8,7 +8,7 @@ AuthSPE is a centralized user-management and authentication tool for Stade Poite
 
 Scope from the spec: application management (name, url, client_id, client_secret, redirect URIs, user-modification webhook, guid), user management (nom, prenom, licence, email, hashed password, guid), OAuth 2.0 with JWT, SSO via cookies, REST API to search/create/modify users, login page, DDoS protection, optional MFA (TOTP, WebAuthn). **No groups or roles** — the only privilege is the `Users.IsAdmin` flag.
 
-Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT), 3 (server-side SSO sessions, app-initiated logout) and 4 (optional MFA: TOTP, WebAuthn, recovery codes) are done. Phase 5 (DDoS) and the webhook remain; back-channel logout and "revoke all sessions" were left out of Phase 3.
+Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT), 3 (server-side SSO sessions, app-initiated logout) 4 (optional MFA: TOTP, WebAuthn, recovery codes) and 5 (rate limits, per-account lockout, security headers) are done. The webhook remains; back-channel logout and "revoke all sessions" were left out of Phase 3.
 
 ## Commands
 
@@ -35,4 +35,10 @@ Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`;
   - `UserAccess` — user tokens issued to apps (`aud=client_id`), only for `/oauth/userinfo`.
   Authorization codes are stored hashed (SHA-256), single-use, 60 s, PKCE S256 mandatory, exact redirect_uri match.
 - **MFA** (`Auth/Mfa/`, `Services/MfaService.cs`, migration V013): optional second factor after the password. If `sp_UserMfa_GetStatus` says enabled, login opens no session but a pending login (`__Host-authspe_mfa` cookie, hashed in `dbo.MfaChallenges`, 5 min, 5 attempts); `/api/auth/mfa/*` opens the session. TOTP and Base32 are hand-written (`Totp`, `Base32`); secrets AES-GCM-encrypted by `MfaSecretProtector` with a key file (`Mfa:EncryptionKeyPath`, never in appsettings); replay blocked by `sp_UserTotp_UseStep`. WebAuthn via Fido2NetLib (`IFido2`, RP = host of `Jwt:Issuer`), options JSON kept in `MfaChallenges`. Recovery codes: 80-bit, SHA-256. Self-service in `AccountController` (`/api/account/mfa`, password required to remove a factor); admin reset `POST /api/users/{guid}/mfa/reset`.
+- **Protection** (`Auth/Protection/`, `Services/LoginProtectionService.cs`, migration V014):
+  - Per-IP sliding-window limits: global limiter on every request, static files included (`UseAuthSpeProtection` runs before `UseStaticFiles`), plus `auth` and `mfa` policies. Values are in the `Protection` section.
+  - Client IP comes from `X-Forwarded-For` only when `ReverseProxy:KnownNetworks/KnownProxies` is set. It is parsed strictly: a short IPv4 is refused.
+  - Per-account lockout in `dbo.LoginThrottle`, keyed by the SHA-256 of the normalized email, whether or not the account exists. Password and second-factor failures count; delays are 1/5/15 min, never permanent. `VerifyCredentialsAsync` returns `CredentialCheck` (Success/Invalid/Locked) and never checks the password while locked.
+  - `IPasswordHasher.VerifyAsync` runs through `PasswordHashGate` (bounded concurrency; `ServerBusyException` → 503). It checks a dummy hash for unknown accounts or clients, so timing is constant.
+  - Kestrel limits are in `Kestrel:Limits`, bound explicitly. Security headers and CSP are set in `ProtectionApplicationBuilderExtensions`; the CSP needs `'unsafe-eval'` for Vue in-DOM templates, so pages must have no inline script or style.
 - **Frontend** (`frontend/`): static HTML pages each mounting a small Vue 3 app (vendored `js/vendor/vue.global.prod.js`), `js/api-client.js` wraps fetch (401 → login page with `returnUrl`). Tailwind CLI generates `css/tailwind.css`. Style inspired by www.stadepoitevin-escrime.fr.

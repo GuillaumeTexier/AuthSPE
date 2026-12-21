@@ -16,7 +16,11 @@ public static class AuthConstants
     public const string SessionPolicy = "Session";
     public const string UserInfoPolicy = "UserInfo";
 
+    /// <summary>Per-IP limit on endpoints that check a password or a client secret.</summary>
     public const string AuthRateLimitPolicy = "auth";
+
+    /// <summary>Per-IP limit on the second login step.</summary>
+    public const string MfaRateLimitPolicy = "mfa";
 
     /// <summary>__Host- prefix: Secure, Path=/ and no Domain are enforced by the browser.</summary>
     public const string SessionCookieName = "__Host-authspe_session";

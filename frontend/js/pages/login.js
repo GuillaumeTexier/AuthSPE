@@ -46,7 +46,8 @@ Vue.createApp({
                     this.signedIn(response);
                 }
             } catch (error) {
-                this.errorMessage = error.message.startsWith("Trop de tentatives")
+                // 429 (too many attempts) and 503 (overloaded) carry their own message.
+                this.errorMessage = error.status === 429 || error.status === 503
                     ? error.message
                     : "Email ou mot de passe incorrect.";
             } finally {

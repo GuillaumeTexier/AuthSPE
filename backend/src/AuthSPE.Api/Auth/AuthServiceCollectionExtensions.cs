@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Threading.RateLimiting;
 using AuthSPE.Api.Data.Repositories;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -11,7 +9,7 @@ public static class AuthServiceCollectionExtensions
 {
     /// <summary>
     /// Registers token issuance, the session scheme and the two JWT bearer schemes, the authorization
-    /// policies and the brute-force rate limiter. Both JWT schemes share the same RSA public key.
+    /// policies (rate limits: see Protection/). Both JWT schemes share the same RSA public key.
     /// </summary>
     public static IServiceCollection AddAuthSpeAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
@@ -104,32 +102,6 @@ public static class AuthServiceCollectionExtensions
             .AddPolicy(AuthConstants.UserInfoPolicy, policy => policy
                 .AddAuthenticationSchemes(AuthConstants.UserAccessScheme)
                 .RequireAuthenticatedUser());
-
-        // Brute-force guard on the endpoints that check a password or a client secret.
-        // Global DDoS protection is Phase 5.
-        services.AddRateLimiter(options =>
-        {
-            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.OnRejected = (context, _) =>
-            {
-                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
-                {
-                    context.HttpContext.Response.Headers.RetryAfter =
-                        ((int)retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
-                }
-
-                return ValueTask.CompletedTask;
-            };
-            options.AddPolicy(AuthConstants.AuthRateLimitPolicy, httpContext =>
-                RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                    _ => new FixedWindowRateLimiterOptions
-                    {
-                        PermitLimit = 10,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueLimit = 0
-                    }));
-        });
 
         return services;
     }

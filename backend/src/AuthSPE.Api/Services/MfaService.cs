@@ -21,10 +21,14 @@ public enum MfaLoginStatus
     Invalid,
 
     /// <summary>No pending login (never started, expired, too many failures or already used).</summary>
-    Expired
+    Expired,
+
+    /// <summary>The account is locked after too many failures: nothing was checked or counted.</summary>
+    Locked
 }
 
-public sealed record MfaLoginOutcome(MfaLoginStatus Status, Guid UserGuid = default, bool IsPersistent = false);
+public sealed record MfaLoginOutcome(
+    MfaLoginStatus Status, Guid UserGuid = default, bool IsPersistent = false, TimeSpan RetryAfter = default);
 
 /// <summary>Second factors: TOTP, WebAuthn and recovery codes, for enrollment and for login.</summary>
 public sealed class MfaService(
@@ -32,7 +36,8 @@ public sealed class MfaService(
     MfaSecretProtector secretProtector,
     IFido2 fido2,
     IOptions<MfaOptions> options,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    LoginProtectionService loginProtection)
 {
     public const string MethodTotp = "totp";
     public const string MethodWebAuthn = "webauthn";
@@ -223,6 +228,11 @@ public sealed class MfaService(
             return new MfaLoginOutcome(MfaLoginStatus.Expired);
         }
 
+        if (await loginProtection.GetLockAsync(challenge.Email, cancellationToken) is { } retryAfter)
+        {
+            return new MfaLoginOutcome(MfaLoginStatus.Locked, RetryAfter: retryAfter);
+        }
+
         var totp = await repository.GetTotpForAuthAsync(challenge.UserGuid, cancellationToken);
         var valid = totp is { IsConfirmed: true }
             && Totp.TryVerify(secretProtector.Unprotect(totp.SecretEncrypted), code, timeProvider.GetUtcNow(), out var step)
@@ -237,6 +247,11 @@ public sealed class MfaService(
         if (challenge is null)
         {
             return new MfaLoginOutcome(MfaLoginStatus.Expired);
+        }
+
+        if (await loginProtection.GetLockAsync(challenge.Email, cancellationToken) is { } retryAfter)
+        {
+            return new MfaLoginOutcome(MfaLoginStatus.Locked, RetryAfter: retryAfter);
         }
 
         var valid = !string.IsNullOrWhiteSpace(code)
@@ -272,6 +287,11 @@ public sealed class MfaService(
         if (challenge is null)
         {
             return new MfaLoginOutcome(MfaLoginStatus.Expired);
+        }
+
+        if (await loginProtection.GetLockAsync(challenge.Email, cancellationToken) is { } retryAfter)
+        {
+            return new MfaLoginOutcome(MfaLoginStatus.Locked, RetryAfter: retryAfter);
         }
 
         var valid = false;
@@ -326,14 +346,21 @@ public sealed class MfaService(
     {
         if (!valid)
         {
+            // Counted twice: against this pending login (MaxAttempts) and against the account, so
+            // that starting new pending logins does not give a fresh set of guesses.
             await repository.RegisterLoginChallengeFailureAsync(tokenHash, cancellationToken);
+            await loginProtection.RegisterFailureAsync(challenge.Email, cancellationToken);
             return new MfaLoginOutcome(MfaLoginStatus.Invalid);
         }
 
         // Single use, even when two correct answers race.
-        return await repository.ConsumeLoginChallengeAsync(tokenHash, cancellationToken)
-            ? new MfaLoginOutcome(MfaLoginStatus.Success, challenge.UserGuid, challenge.IsPersistent)
-            : new MfaLoginOutcome(MfaLoginStatus.Expired);
+        if (!await repository.ConsumeLoginChallengeAsync(tokenHash, cancellationToken))
+        {
+            return new MfaLoginOutcome(MfaLoginStatus.Expired);
+        }
+
+        await loginProtection.ResetAsync(challenge.Email, cancellationToken);
+        return new MfaLoginOutcome(MfaLoginStatus.Success, challenge.UserGuid, challenge.IsPersistent);
     }
 
     private async Task<IReadOnlyList<string>> IssueRecoveryCodesAsync(Guid userGuid, CancellationToken cancellationToken)

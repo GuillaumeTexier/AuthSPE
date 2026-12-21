@@ -40,6 +40,11 @@ services:
       Session__IdleTimeoutMinutes: ${AUTHSPE_SESSION_IDLE_TIMEOUT_MINUTES:-480}
       Session__MaxLifetimeHours: ${AUTHSPE_SESSION_MAX_LIFETIME_HOURS:-24}
       Session__PersistentLifetimeDays: ${AUTHSPE_SESSION_PERSISTENT_LIFETIME_DAYS:-30}
+      # Reverse proxy whose X-Forwarded-For / X-Forwarded-Proto are trusted (CIDR list, comma-separated).
+      # Empty: none, the connection's address is the client's.
+      ReverseProxy__KnownNetworks: ${AUTHSPE_TRUSTED_PROXIES:-}
+      Protection__GlobalPermitPerMinute: ${AUTHSPE_RATE_LIMIT_GLOBAL_PER_MINUTE:-300}
+      Protection__AuthPermitPerMinute: ${AUTHSPE_RATE_LIMIT_AUTH_PER_MINUTE:-20}
     # RSA signing key (PEM) and MFA encryption key (32 raw bytes), generated once on the host and
     # never committed (see README).
     volumes:

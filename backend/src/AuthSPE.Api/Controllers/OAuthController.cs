@@ -107,8 +107,10 @@ public sealed class OAuthController(
             return TokenError("invalid_client", "Client authentication is required.", StatusCodes.Status401Unauthorized, usedBasicAuth);
         }
 
-        var client = await applicationRepository.GetSecretByClientIdAsync(clientId, cancellationToken);
-        if (client is null || !client.IsActive || !passwordHasher.Verify(client.ClientSecretHash, clientSecret))
+        // Unknown or inactive client: a dummy hash is still checked (same response time).
+        var found = await applicationRepository.GetSecretByClientIdAsync(clientId, cancellationToken);
+        var client = found is { IsActive: true } ? found : null;
+        if (!await passwordHasher.VerifyAsync(client?.ClientSecretHash, clientSecret, cancellationToken) || client is null)
         {
             return TokenError("invalid_client", "Client authentication failed.", StatusCodes.Status401Unauthorized, usedBasicAuth);
         }

@@ -24,7 +24,7 @@ Outil centralisé de gestion des utilisateurs et d'authentification (identity pr
    docker compose run --rm authspe create-admin --email admin@exemple.fr --first-name Prénom --last-name Nom
    ```
 
-Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/authspe`, à l'intérieur du conteneur : le dossier de données monté depuis Windows ne permet pas de créer de base (erreur système 31). Elle survit à un redémarrage du conteneur, pas à sa recréation. En production, placer AuthSPE derrière un reverse proxy HTTPS et mettre l'URL `https://` publique dans `AUTHSPE_ISSUER`.
+Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/authspe`, à l'intérieur du conteneur : le dossier de données monté depuis Windows ne permet pas de créer de base (erreur système 31). Elle survit à un redémarrage du conteneur, pas à sa recréation. En production, placer AuthSPE derrière un reverse proxy HTTPS, mettre l'URL `https://` publique dans `AUTHSPE_ISSUER` et déclarer le proxy dans `AUTHSPE_TRUSTED_PROXIES` (voir « Protection (Phase 5) »).
 
 ## Démarrage rapide (dev local, sans Docker)
 
@@ -83,11 +83,67 @@ Vérification en deux étapes **facultative** : chaque utilisateur l'active depu
 - **Clé de chiffrement** : les secrets TOTP sont chiffrés en base (AES-256-GCM) avec un fichier de 32 octets désigné par `Mfa:EncryptionKeyPath` (`secrets/mfa-encryption.key` en Docker). Il est généré automatiquement en développement, obligatoire en production. **Le sauvegarder** : sans lui, les applications d'authentification déjà configurées ne fonctionnent plus (réinitialisation par un admin nécessaire).
 - **WebAuthn et URL publique** : les clés sont liées à l'hôte de `Jwt:Issuer`. Changer de nom de domaine rend les clés enregistrées inutilisables. En production, WebAuthn exige HTTPS (seul `localhost` est toléré en HTTP).
 
+## Protection (Phase 5)
+
+Protection contre les afflux de requêtes et le test massif de mots de passe, dans l'application (sans dépendance supplémentaire). Les réglages sont dans la section `Protection` d'`appsettings.json` ; les limites de Kestrel sont dans `Kestrel:Limits`.
+
+- **Limites par adresse IP** (fenêtre glissante d'une minute) :
+
+  | Périmètre | Limite par défaut | Réglage |
+  |---|---|---|
+  | Toutes les requêtes, y compris les fichiers statiques | 300 | `GlobalPermitPerMinute` (`AUTHSPE_RATE_LIMIT_GLOBAL_PER_MINUTE`) |
+  | Connexion, `/oauth/token`, confirmations par mot de passe | 20 | `AuthPermitPerMinute` (`AUTHSPE_RATE_LIMIT_AUTH_PER_MINUTE`) |
+  | Seconde étape de connexion (`/api/auth/mfa/*`) | 30 | `MfaPermitPerMinute` |
+
+  Au-delà, la réponse est 429, avec un en-tête `Retry-After` et un message en français. Les rejets sont journalisés (au plus un avertissement par IP et par minute).
+- **Blocage temporaire par compte**, quelle que soit l'IP (attaque répartie sur de nombreuses adresses) :
+  - après 5 échecs consécutifs sur un même identifiant (mot de passe, ou code TOTP / code de secours / clé à la seconde étape), le compte est bloqué 1 min ; un nouvel échec le bloque 5 min, puis 15 min, plafond ;
+  - jamais de blocage définitif, sinon n'importe qui pourrait bloquer un adhérent à volonté ;
+  - le compteur repart de zéro après une connexion réussie, ou après 24 h sans échec ;
+  - pendant un blocage, le mot de passe n'est même pas vérifié : un bon mot de passe est refusé aussi (429 « Trop de tentatives sur ce compte… ») ;
+  - un email inconnu est bloqué exactement comme un vrai : la réponse ne révèle pas quels comptes existent. La table `LoginThrottle` ne stocke qu'un hash SHA-256 de l'email ;
+  - les confirmations par mot de passe de « Mon compte » comptent aussi ;
+  - une session déjà ouverte n'est pas affectée.
+- **Coût CPU du hachage** :
+  - les vérifications de mot de passe (PBKDF2, volontairement lent) sont limitées au nombre de cœurs en parallèle (`PasswordHashConcurrency`) ;
+  - jusqu'à 100 vérifications attendent leur tour (`PasswordHashQueueLimit`), au-delà la réponse est 503 avec `Retry-After: 5` ;
+  - un email inconnu coûte le même temps qu'un vrai : le temps de réponse ne révèle pas non plus quels comptes existent. Il en va de même pour `client_id` à `/oauth/token`.
+- **Limites du serveur** :
+  - 1000 connexions simultanées ;
+  - corps de requête de 1 Mo au plus (413 au-delà) ;
+  - en-têtes de 32 Ko au plus, reçus en 15 s au plus (attaques lentes) ;
+  - requêtes annulées après 30 s (504, `RequestTimeoutSeconds`) ;
+  - pas d'en-tête `Server`.
+- **En-têtes de sécurité** sur toutes les réponses :
+  - `Content-Security-Policy`, qui autorise seulement les scripts du site, avec `'unsafe-eval'` requis par Vue ;
+  - `X-Frame-Options: DENY` (pas d'affichage dans un cadre) ;
+  - `X-Content-Type-Options: nosniff` ;
+  - `Referrer-Policy: no-referrer` ;
+  - HSTS en HTTPS hors développement.
+
+### Derrière un reverse proxy
+
+Toutes les limites sont par adresse IP. Derrière un proxy, AuthSPE ne voit que l'adresse du proxy : il faut lui dire de croire l'en-tête `X-Forwarded-For` **venant de ce proxy uniquement**. Sinon, tous les utilisateurs partagent une seule limite, et un attaquant les bloque tous.
+
+- `ReverseProxy:KnownNetworks` (CIDR) et/ou `ReverseProxy:KnownProxies` (adresses), séparés par des virgules. En Docker, c'est la variable `AUTHSPE_TRUSTED_PROXIES`. Pour un proxy sur l'hôte, le conteneur voit l'adresse de la passerelle du réseau Docker : déclarer ce sous-réseau, donné par `docker network inspect authspe_default` (par exemple `172.18.0.0/16`, ou `192.168.208.0/20` sous Docker Desktop).
+- Vide (défaut) : aucun en-tête transféré n'est pris en compte, ce qui est le bon réglage pour un accès direct.
+- Seul le dernier saut est cru (`ForwardLimit = 1`) : une adresse ajoutée par le client lui-même est ignorée.
+- Exemple nginx :
+  ```nginx
+  location / {
+      proxy_pass http://127.0.0.1:8090;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto $scheme;
+  }
+  ```
+  On peut ajouter `limit_req` / `limit_conn` côté proxy pour filtrer encore plus tôt. Une attaque volumétrique (saturation du réseau) ne peut être arrêtée que par l'hébergeur ou un service comme Cloudflare, en amont du serveur.
+
 ## Avancement par phase
 
 - [x] Phase 1 — Socle : base de données, CRUD Applications/Utilisateurs, API, page de login
 - [x] Phase 2 — OAuth 2.0 + JWT : Authorization Code + PKCE, client_credentials, JWKS, API protégée, droits d'admin
 - [x] Phase 3 — SSO via cookies : sessions en base, « Rester connecté », déconnexion initiée par l'application. Pas encore fait : déconnexion back-channel des applications, fermeture de toutes les sessions d'un utilisateur.
 - [x] Phase 4 — MFA facultative : TOTP, clés WebAuthn, codes de secours, réinitialisation par un admin
-- [ ] Phase 5 — Protection anti-DDoS (un limiteur de débit protège déjà login et token)
+- [x] Phase 5 — Protection : limites par IP (globale, connexion, MFA), blocage temporaire par compte, hachage borné, limites Kestrel, en-têtes de sécurité, reverse proxy de confiance
 - [ ] Webhook de modification d'un utilisateur

@@ -25,15 +25,18 @@ const AuthSpeApi = (() => {
             throw new Error("Accès réservé aux administrateurs.");
         }
 
-        if (response.status === 429) {
-            throw new Error("Trop de tentatives. Réessayez dans une minute.");
-        }
-
         if (response.status === 204) {
             return null;
         }
 
         const body = await response.json().catch(() => null);
+
+        // Rate limit or account lock: the server says how long to wait.
+        if (response.status === 429) {
+            const error = new Error((body && body.title) || "Trop de tentatives. Réessayez dans une minute.");
+            error.status = 429;
+            throw error;
+        }
 
         if (!response.ok) {
             const message = (body && body.title) || `La requête a échoué (statut ${response.status}).`;

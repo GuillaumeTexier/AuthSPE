@@ -176,6 +176,7 @@ public sealed class MfaRepository(ISqlConnectionFactory connectionFactory) : IMf
         var optionsOrdinal = reader.GetOrdinal("OptionsJson");
         return new MfaLoginChallengeEntity(
             reader.GetGuid(reader.GetOrdinal("UserGuid")),
+            reader.GetString(reader.GetOrdinal("Email")),
             reader.GetBoolean(reader.GetOrdinal("IsPersistent")),
             reader.IsDBNull(optionsOrdinal) ? null : reader.GetString(optionsOrdinal));
     }

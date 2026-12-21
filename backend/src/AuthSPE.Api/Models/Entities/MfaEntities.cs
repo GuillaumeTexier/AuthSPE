@@ -21,4 +21,4 @@ public sealed record WebAuthnCredentialEntity(
 public sealed record WebAuthnCredentialKeyEntity(Guid UserGuid, Guid CredentialGuid, byte[] PublicKey, long SignCount);
 
 /// <summary>A pending login: password checked, second factor awaited.</summary>
-public sealed record MfaLoginChallengeEntity(Guid UserGuid, bool IsPersistent, string? OptionsJson);
+public sealed record MfaLoginChallengeEntity(Guid UserGuid, string Email, bool IsPersistent, string? OptionsJson);

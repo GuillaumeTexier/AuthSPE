@@ -1,5 +1,6 @@
 using AuthSPE.Api.Auth;
 using AuthSPE.Api.Auth.Mfa;
+using AuthSPE.Api.Auth.Protection;
 using AuthSPE.Api.Data;
 using AuthSPE.Api.Data.Repositories;
 using AuthSPE.Api.Services;
@@ -23,6 +24,7 @@ builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
 
 builder.Services.AddAuthSpeAuthentication(builder.Configuration);
 builder.Services.AddAuthSpeMfa(builder.Configuration);
+builder.Services.AddAuthSpeProtection(builder.Configuration);
 
 var app = builder.Build();
 
@@ -35,6 +37,10 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
+
+// Real client IP, security headers, request limits and timeouts: before static files, which are
+// limited too.
+app.UseAuthSpeProtection();
 
 // In dev, serve the repo's /frontend folder directly (single source of truth, no copy step).
 // At publish time the .csproj copies frontend/** into wwwroot, so the default provider is used there.
@@ -52,7 +58,6 @@ else
 }
 
 app.UseHttpsRedirection();
-app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

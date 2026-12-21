@@ -34,3 +34,4 @@ Créer un nouveau fichier `migrations/VNNN__description.sql` (numéro suivant, d
 - `V011` (Phase 2) : table `AuthorizationCodes` (codes OAuth hachés, à usage unique) et ses procédures.
 - `V012` (Phase 3) : table `Sessions` (sessions SSO, jeton de cookie haché, expiration glissante, révocation) et ses procédures.
 - `V013` (Phase 4) : MFA — tables `UserTotp` (secret chiffré, anti-rejeu), `UserWebAuthnCredentials`, `UserRecoveryCodes`, `MfaChallenges` (connexions en attente, enregistrements WebAuthn), colonne `MfaEnabled` de `vw_Users` et procédures.
+- `V014` (Phase 5) : table `LoginThrottle` (blocage temporaire par identifiant de connexion, clé = SHA-256 de l'email) et ses procédures ; `sp_MfaChallenge_GetLogin` renvoie aussi l'email.

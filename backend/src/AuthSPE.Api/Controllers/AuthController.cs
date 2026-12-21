@@ -1,5 +1,6 @@
 using AuthSPE.Api.Auth;
 using AuthSPE.Api.Auth.Mfa;
+using AuthSPE.Api.Auth.Protection;
 using AuthSPE.Api.Models.Dtos;
 using AuthSPE.Api.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -27,8 +28,13 @@ public sealed class AuthController(
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> Login(LoginRequest request, CancellationToken cancellationToken)
     {
-        var user = await userService.VerifyCredentialsAsync(request.Email, request.Password, cancellationToken);
-        if (user is null)
+        var check = await userService.VerifyCredentialsAsync(request.Email, request.Password, cancellationToken);
+        if (check.Status == CredentialStatus.Locked)
+        {
+            return AccountLocked(check.RetryAfter);
+        }
+
+        if (check.User is not { } user)
         {
             return Unauthorized();
         }
@@ -46,7 +52,7 @@ public sealed class AuthController(
     }
 
     [HttpPost("mfa/totp")]
-    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> MfaTotp(MfaCodeRequest request, CancellationToken cancellationToken)
     {
         var outcome = await mfaService.VerifyTotpLoginAsync(MfaLoginCookie.Read(Request), request.Code, cancellationToken);
@@ -54,7 +60,7 @@ public sealed class AuthController(
     }
 
     [HttpPost("mfa/recovery")]
-    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> MfaRecovery(MfaCodeRequest request, CancellationToken cancellationToken)
     {
         var outcome = await mfaService.VerifyRecoveryLoginAsync(MfaLoginCookie.Read(Request), request.Code, cancellationToken);
@@ -63,7 +69,7 @@ public sealed class AuthController(
 
     /// <summary>WebAuthn assertion options (JSON as expected by navigator.credentials.get, binary fields in base64url).</summary>
     [HttpPost("mfa/webauthn/options")]
-    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<IActionResult> MfaWebAuthnOptions(CancellationToken cancellationToken)
     {
         var options = await mfaService.GetWebAuthnLoginOptionsAsync(MfaLoginCookie.Read(Request), cancellationToken);
@@ -71,7 +77,7 @@ public sealed class AuthController(
     }
 
     [HttpPost("mfa/webauthn")]
-    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    [EnableRateLimiting(AuthConstants.MfaRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> MfaWebAuthn(MfaWebAuthnLoginRequest request, CancellationToken cancellationToken)
     {
         var outcome = await mfaService.VerifyWebAuthnLoginAsync(MfaLoginCookie.Read(Request), request.Assertion, cancellationToken);
@@ -110,6 +116,8 @@ public sealed class AuthController(
                 return Problem(title: invalidMessage, statusCode: StatusCodes.Status400BadRequest);
             case MfaLoginStatus.Expired:
                 return MfaExpired();
+            case MfaLoginStatus.Locked:
+                return AccountLocked(outcome.RetryAfter);
         }
 
         MfaLoginCookie.Delete(Response);
@@ -130,6 +138,13 @@ public sealed class AuthController(
         return Problem(
             title: "La connexion a expiré. Saisissez à nouveau votre mot de passe.",
             statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    /// <summary>429 for a locked login identifier: same answer whether or not the account exists.</summary>
+    private ObjectResult AccountLocked(TimeSpan retryAfter)
+    {
+        Response.Headers.RetryAfter = ProtectionMessages.RetryAfterHeader(retryAfter);
+        return Problem(title: LoginProtectionService.LockedMessage(retryAfter), statusCode: StatusCodes.Status429TooManyRequests);
     }
 
     private static LoginResponse SignedIn(Guid userGuid, string firstName, string lastName, string email, bool isAdmin, string? returnUrl) =>
