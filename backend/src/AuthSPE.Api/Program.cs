@@ -1,0 +1,59 @@
+using AuthSPE.Api.Auth;
+using AuthSPE.Api.Data;
+using AuthSPE.Api.Data.Repositories;
+using AuthSPE.Api.Services;
+using Microsoft.Extensions.FileProviders;
+
+// "create-admin" is a one-shot maintenance command, not a web host: its arguments must not be
+// parsed as configuration.
+var isCreateAdmin = args is [AdminBootstrap.CommandName, ..];
+
+var builder = WebApplication.CreateBuilder(isCreateAdmin ? [] : args);
+
+builder.Services.AddControllers();
+builder.Services.AddOpenApi();
+
+builder.Services.AddSingleton<ISqlConnectionFactory, SqlServerConnectionFactory>();
+builder.Services.AddScoped<IApplicationRepository, ApplicationRepository>();
+builder.Services.AddScoped<IUserRepository, UserRepository>();
+builder.Services.AddScoped<IApplicationService, ApplicationService>();
+builder.Services.AddScoped<IUserService, UserService>();
+builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
+
+builder.Services.AddAuthSpeAuthentication(builder.Configuration);
+
+var app = builder.Build();
+
+if (isCreateAdmin)
+{
+    return await AdminBootstrap.RunAsync(app.Services, args[1..]);
+}
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+// In dev, serve the repo's /frontend folder directly (single source of truth, no copy step).
+// At publish time the .csproj copies frontend/** into wwwroot, so the default provider is used there.
+var frontendPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "..", "frontend"));
+if (Directory.Exists(frontendPath))
+{
+    var frontendProvider = new PhysicalFileProvider(frontendPath);
+    app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = frontendProvider });
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = frontendProvider });
+}
+else
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
+
+app.UseHttpsRedirection();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+
+await app.RunAsync();
+return 0;

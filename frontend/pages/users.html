@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Utilisateurs — AuthSPE</title>
+    <link rel="stylesheet" href="../css/tailwind.css" />
+</head>
+<body class="min-h-screen bg-gray-50">
+    <div id="app" class="max-w-5xl mx-auto px-4 py-8">
+        <header class="flex items-center justify-between mb-6">
+            <div>
+                <h1 class="text-xl font-bold text-club-navy">Utilisateurs</h1>
+                <p class="text-sm text-gray-500">AuthSPE — administration</p>
+            </div>
+            <nav class="text-sm flex items-center gap-4">
+                <a href="./applications.html" class="text-club-navy hover:underline">Applications</a>
+                <span v-if="currentUser" class="text-gray-500">{{ currentUser.firstName }} {{ currentUser.lastName }}</span>
+                <button @click="logout" class="text-club-red hover:underline">Déconnexion</button>
+            </nav>
+        </header>
+
+        <p v-if="errorMessage" class="mb-4 text-sm text-club-red">{{ errorMessage }}</p>
+
+        <section class="bg-white rounded-xl shadow p-6 mb-8">
+            <h2 class="font-semibold mb-4">{{ editingGuid ? "Modifier l'utilisateur" : "Nouvel utilisateur" }}</h2>
+            <form @submit.prevent="submitForm" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Prénom</label>
+                    <input v-model="form.firstName" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Nom</label>
+                    <input v-model="form.lastName" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Numéro de licence</label>
+                    <input v-model="form.licenceNumber" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Email</label>
+                    <input v-model="form.email" type="email" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
+                </div>
+                <div v-if="!editingGuid">
+                    <label class="block text-sm font-medium text-gray-700">Mot de passe</label>
+                    <input v-model="form.password" type="password" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
+                </div>
+                <div class="sm:col-span-2 flex gap-3">
+                    <button type="submit" class="rounded-md bg-club-navy px-4 py-2 text-white font-medium hover:bg-opacity-90">
+                        {{ editingGuid ? "Enregistrer" : "Créer" }}
+                    </button>
+                    <button v-if="editingGuid" type="button" @click="cancelEdit" class="rounded-md border px-4 py-2 font-medium">
+                        Annuler
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <section class="bg-white rounded-xl shadow p-6">
+            <div class="flex items-center gap-3 mb-4">
+                <input v-model="search" @keyup.enter="reload" placeholder="Rechercher..." class="rounded-md border-gray-300 shadow-sm flex-1" />
+                <button @click="reload" class="rounded-md border px-4 py-2 font-medium">Rechercher</button>
+            </div>
+
+            <table class="w-full text-sm text-left">
+                <thead>
+                    <tr class="border-b text-gray-500">
+                        <th class="py-2">Nom</th>
+                        <th class="py-2">Email</th>
+                        <th class="py-2">Licence</th>
+                        <th class="py-2">Actif</th>
+                        <th class="py-2">Admin</th>
+                        <th class="py-2"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="user in users" :key="user.userGuid" class="border-b">
+                        <td class="py-2">{{ user.lastName }} {{ user.firstName }}</td>
+                        <td class="py-2">{{ user.email }}</td>
+                        <td class="py-2">{{ user.licenceNumber || "—" }}</td>
+                        <td class="py-2">{{ user.isActive ? "Oui" : "Non" }}</td>
+                        <td class="py-2">
+                            <label class="inline-flex items-center gap-2">
+                                <input
+                                    type="checkbox"
+                                    :checked="user.isAdmin"
+                                    :disabled="currentUser && user.userGuid === currentUser.userGuid"
+                                    @change="toggleAdmin(user, $event)"
+                                />
+                                <span class="sr-only">Administrateur</span>
+                            </label>
+                        </td>
+                        <td class="py-2 text-right space-x-3">
+                            <button @click="startEdit(user)" class="text-club-navy hover:underline">Modifier</button>
+                            <button @click="removeUser(user)" class="text-club-red hover:underline">Désactiver</button>
+                        </td>
+                    </tr>
+                    <tr v-if="!users.length">
+                        <td colspan="6" class="py-6 text-center text-gray-400">Aucun utilisateur.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+    </div>
+
+    <script src="../js/vendor/vue.global.prod.js"></script>
+    <script src="../js/api-client.js"></script>
+    <script src="../js/pages/users.js"></script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+Vue.createApp({
+    data() {
+        return {
+            users: [],
+            search: "",
+            errorMessage: "",
+            form: this.emptyForm(),
+            editingGuid: null,
+            currentUser: null
+        };
+    },
+    async mounted() {
+        try {
+            this.currentUser = await AuthSpeApi.me();
+        } catch (error) {
+            this.errorMessage = error.message;
+            return;
+        }
+        await this.reload();
+    },
+    methods: {
+        emptyForm() {
+            return { firstName: "", lastName: "", licenceNumber: "", email: "", password: "" };
+        },
+        async reload() {
+            this.errorMessage = "";
+            try {
+                this.users = await AuthSpeApi.searchUsers(this.search ? { search: this.search } : {});
+            } catch (error) {
+                this.errorMessage = error.message;
+            }
+        },
+        startEdit(user) {
+            this.editingGuid = user.userGuid;
+            this.form = {
+                firstName: user.firstName,
+                lastName: user.lastName,
+                licenceNumber: user.licenceNumber || "",
+                email: user.email,
+                password: ""
+            };
+        },
+        cancelEdit() {
+            this.editingGuid = null;
+            this.form = this.emptyForm();
+        },
+        async submitForm() {
+            this.errorMessage = "";
+            try {
+                if (this.editingGuid) {
+                    await AuthSpeApi.updateUser(this.editingGuid, {
+                        firstName: this.form.firstName,
+                        lastName: this.form.lastName,
+                        licenceNumber: this.form.licenceNumber || null,
+                        email: this.form.email,
+                        isActive: true
+                    });
+                } else {
+                    await AuthSpeApi.createUser({
+                        firstName: this.form.firstName,
+                        lastName: this.form.lastName,
+                        licenceNumber: this.form.licenceNumber || null,
+                        email: this.form.email,
+                        password: this.form.password
+                    });
+                }
+                this.cancelEdit();
+                await this.reload();
+            } catch (error) {
+                this.errorMessage = error.message;
+            }
+        },
+        async toggleAdmin(user, event) {
+            const isAdmin = event.target.checked;
+            const question = isAdmin
+                ? `Donner les droits d'administrateur à ${user.firstName} ${user.lastName} ?`
+                : `Retirer les droits d'administrateur à ${user.firstName} ${user.lastName} ?`;
+            if (!window.confirm(question)) {
+                event.target.checked = !isAdmin;
+                return;
+            }
+            this.errorMessage = "";
+            try {
+                await AuthSpeApi.setUserAdmin(user.userGuid, isAdmin);
+                await this.reload();
+            } catch (error) {
+                event.target.checked = !isAdmin;
+                this.errorMessage = error.message;
+            }
+        },
+        async logout() {
+            await AuthSpeApi.logout();
+        },
+        async removeUser(user) {
+            if (!window.confirm(`Désactiver ${user.firstName} ${user.lastName} ?`)) {
+                return;
+            }
+            this.errorMessage = "";
+            try {
+                await AuthSpeApi.deleteUser(user.userGuid);
+                await this.reload();
+            } catch (error) {
+                this.errorMessage = error.message;
+            }
+        }
+    }
+}).mount("#app");

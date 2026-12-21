@@ -1,0 +1,12 @@
+{
+  "name": "authspe-frontend",
+  "private": true,
+  "description": "Frontend statique AuthSPE (pas de bundler, Vue.js vendorisé). Seule dépendance Node : le CLI Tailwind pour générer le CSS.",
+  "scripts": {
+    "build:css": "tailwindcss -i ./css/input.css -o ./css/tailwind.css --minify",
+    "watch:css": "tailwindcss -i ./css/input.css -o ./css/tailwind.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.0"
+  }
+}

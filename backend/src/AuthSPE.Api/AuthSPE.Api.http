@@ -1,0 +1,38 @@
+# Requires the "https" launch profile (dotnet run --launch-profile https): the session cookie
+# (__Host-) and the issuer are HTTPS-only. Replace the placeholders before sending.
+@host = https://localhost:7214
+@clientId = app-test
+@clientSecret = <secret affiché à la création de l'application>
+@redirectUri = https://oauth.pstmn.io/v1/callback
+
+### Discovery: server metadata and public signing key
+GET {{host}}/.well-known/oauth-authorization-server
+
+###
+GET {{host}}/.well-known/jwks.json
+
+### Authorization Code + PKCE
+# 1. Open in a browser (sign in when asked), then copy "code" from the redirect URL:
+#    {{host}}/oauth/authorize?response_type=code&client_id=app-test&redirect_uri=https%3A%2F%2Foauth.pstmn.io%2Fv1%2Fcallback&state=xyz&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+#    (challenge of the RFC 7636 test verifier below; use a fresh random verifier in real clients)
+# 2. Exchange it within 60 seconds:
+POST {{host}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=authorization_code&code=<code>&redirect_uri={{redirectUri}}&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk&client_id={{clientId}}&client_secret={{clientSecret}}
+
+### User info (user access token from the exchange above)
+GET {{host}}/oauth/userinfo
+Authorization: Bearer <access_token>
+
+### client_credentials (the application must have "Autoriser l'API utilisateurs")
+POST {{host}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id={{clientId}}&client_secret={{clientSecret}}
+
+### User API with the client token
+GET {{host}}/api/users?search=dupont
+Authorization: Bearer <access_token>
+
+###

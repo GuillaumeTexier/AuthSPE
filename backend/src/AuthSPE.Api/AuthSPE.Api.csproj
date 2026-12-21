@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>aee6bff9-4fde-48c5-bc2f-e3fff8ab6846</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.0" />
+    <!-- Transitive dependencies (SqlClient, IdentityModel) pinned to patched versions: the versions
+         they pull by default carry known vulnerabilities (NU1902/NU1903). Remove the pins once the
+         parent packages depend on fixed versions. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+  </ItemGroup>
+
+  <!-- Publish-time only: copies the repo's /frontend folder into wwwroot so the published
+       app is self-contained. In dev, Program.cs serves /frontend directly from the repo. -->
+  <ItemGroup>
+    <Content Include="../../../frontend/**" LinkBase="wwwroot" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+</Project>

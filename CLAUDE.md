@@ -1,0 +1,33 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project overview
+
+AuthSPE is a centralized user-management and authentication tool for Stade Poitevin Escrime (a fencing club), acting as the OAuth 2.0 identity provider for the club's other applications. See `projet.md` for the original (French) spec and `README.md` for setup and progress by phase.
+
+Scope from the spec: application management (name, url, client_id, client_secret, redirect URIs, user-modification webhook, guid), user management (nom, prenom, licence, email, hashed password, guid), OAuth 2.0 with JWT, SSO via cookies, REST API to search/create/modify users, login page, DDoS protection, optional MFA (TOTP, WebAuthn). **No groups or roles** — the only privilege is the `Users.IsAdmin` flag.
+
+Status: Phases 1 (CRUD foundation) and 2 (OAuth 2.0 + JWT) are done. Phase 3 (persistent SSO, global logout), 4 (MFA), 5 (DDoS) and the webhook remain.
+
+## Commands
+
+```bash
+dotnet build backend/AuthSPE.slnx
+dotnet test backend/AuthSPE.slnx                       # xUnit, no database needed
+cd backend/src/AuthSPE.Api && dotnet run --launch-profile https   # https://localhost:7214, serves /frontend
+cd backend/src/AuthSPE.Api && dotnet run -- create-admin --email ... --first-name ... --last-name ...
+cd frontend && npm run build:css                        # Tailwind only, no JS bundler
+./database/deploy-database.sh                           # needs AUTHSPE_DB_* env vars, sqlcmd
+```
+
+## Architecture
+
+- **Database** (`database/migrations/VNNN__*.sql`): SQL Server 2025. The backend never touches tables: only views (`vw_*`) and stored procedures (`sp_*`). Views never expose `PasswordHash` / `ClientSecretHash`; only the dedicated `*ForAuth` / `GetSecretHash*` procs do. Never edit an applied migration — add a new one (`CREATE OR ALTER` for views/procs).
+- **Backend** (`backend/src/AuthSPE.Api`, .NET 10, `Microsoft.Data.SqlClient`, no ORM): Controllers → Services → Repositories (one method per stored proc). Secrets (connection string, signing key) never go in `appsettings*.json`: user-secrets / env vars / PEM file.
+- **Auth** (`Auth/`): hand-written OAuth server, JWT RS256 via `JsonWebTokenHandler`, key in a PEM file (`SigningKeyProvider`, kid = RFC 7638 thumbprint). Three JwtBearer schemes, each accepting a single `token_use`:
+  - `Session` — AuthSPE's own login, JWT in the `__Host-authspe_session` HttpOnly cookie; user and `IsAdmin` re-read from the DB on every request.
+  - `ClientBearer` — `client_credentials` tokens (`aud=authspe-api`), app must be active with `AllowUserApi`.
+  - `UserAccess` — user tokens issued to apps (`aud=client_id`), only for `/oauth/userinfo`.
+  Authorization codes are stored hashed (SHA-256), single-use, 60 s, PKCE S256 mandatory, exact redirect_uri match.
+- **Frontend** (`frontend/`): static HTML pages each mounting a small Vue 3 app (vendored `js/vendor/vue.global.prod.js`), `js/api-client.js` wraps fetch (401 → login page with `returnUrl`). Tailwind CLI generates `css/tailwind.css`. Style inspired by www.stadepoitevin-escrime.fr.

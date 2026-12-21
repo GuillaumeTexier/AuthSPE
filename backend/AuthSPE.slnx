@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AuthSPE.Api/AuthSPE.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AuthSPE.Api.Tests/AuthSPE.Api.Tests.csproj" />
+  </Folder>
+</Solution>

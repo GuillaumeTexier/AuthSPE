@@ -1,0 +1,51 @@
+namespace AuthSPE.Api.Auth;
+
+public static class AuthConstants
+{
+    /// <summary>AuthSPE's own admin session: JWT in an HttpOnly cookie.</summary>
+    public const string SessionScheme = "Session";
+
+    /// <summary>Client application token (client_credentials) in the Authorization header.</summary>
+    public const string ClientBearerScheme = "ClientBearer";
+
+    /// <summary>User access token issued to a client application (authorization_code), for /oauth/userinfo.</summary>
+    public const string UserAccessScheme = "UserAccess";
+
+    public const string AdminPolicy = "Admin";
+    public const string AdminOrUserApiPolicy = "AdminOrUserApi";
+    public const string SessionPolicy = "Session";
+    public const string UserInfoPolicy = "UserInfo";
+
+    public const string AuthRateLimitPolicy = "auth";
+
+    /// <summary>__Host- prefix: Secure, Path=/ and no Domain are enforced by the browser.</summary>
+    public const string SessionCookieName = "__Host-authspe_session";
+
+    public const string SessionAudience = "authspe";
+    public const string ApiAudience = "authspe-api";
+
+    public static class Claims
+    {
+        public const string Subject = "sub";
+        public const string TokenUse = "token_use";
+        public const string ClientId = "client_id";
+        public const string Email = "email";
+        public const string GivenName = "given_name";
+        public const string FamilyName = "family_name";
+        public const string Licence = "licence";
+
+        /// <summary>Added at validation time from the database, never written into a token.</summary>
+        public const string IsAdmin = "is_admin";
+    }
+
+    /// <summary>
+    /// Value of the token_use claim. Each scheme accepts a single kind, so a token issued for
+    /// one purpose can never be replayed for another, even when audiences happen to collide.
+    /// </summary>
+    public static class TokenUses
+    {
+        public const string Session = "session";
+        public const string User = "user";
+        public const string Client = "client";
+    }
+}

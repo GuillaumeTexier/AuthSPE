@@ -1,0 +1,104 @@
+// Thin fetch wrapper for the AuthSPE API. The frontend is served by the same backend (same
+// origin): the HttpOnly session cookie is sent automatically, no token is handled in JavaScript.
+const AuthSpeApi = (() => {
+    const loginPath = "/pages/login.html";
+
+    function redirectToLogin() {
+        const returnUrl = window.location.pathname + window.location.search;
+        window.location.assign(`${loginPath}?returnUrl=${encodeURIComponent(returnUrl)}`);
+    }
+
+    async function request(path, options = {}) {
+        const response = await fetch(path, {
+            credentials: "same-origin",
+            ...options,
+            headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+        });
+
+        // Session missing or expired: back to the login page, then return here.
+        if (response.status === 401 && !options.skipLoginRedirect) {
+            redirectToLogin();
+            throw new Error("Session expirée, reconnexion nécessaire.");
+        }
+
+        if (response.status === 403) {
+            throw new Error("Accès réservé aux administrateurs.");
+        }
+
+        if (response.status === 429) {
+            throw new Error("Trop de tentatives. Réessayez dans une minute.");
+        }
+
+        if (response.status === 204) {
+            return null;
+        }
+
+        const body = await response.json().catch(() => null);
+
+        if (!response.ok) {
+            const message = (body && body.title) || `La requête a échoué (statut ${response.status}).`;
+            const error = new Error(message);
+            error.status = response.status;
+            throw error;
+        }
+
+        return body;
+    }
+
+    return {
+        login(email, password, returnUrl) {
+            return request("/api/auth/login", {
+                method: "POST",
+                body: JSON.stringify({ email, password, returnUrl: returnUrl || null }),
+                skipLoginRedirect: true
+            });
+        },
+
+        async logout() {
+            await request("/api/auth/logout", { method: "POST", skipLoginRedirect: true });
+            window.location.assign(loginPath);
+        },
+
+        me() {
+            return request("/api/auth/me");
+        },
+
+        searchUsers(params = {}) {
+            const query = new URLSearchParams(params).toString();
+            return request(`/api/users${query ? `?${query}` : ""}`);
+        },
+
+        createUser(user) {
+            return request("/api/users", { method: "POST", body: JSON.stringify(user) });
+        },
+
+        updateUser(userGuid, user) {
+            return request(`/api/users/${userGuid}`, { method: "PUT", body: JSON.stringify(user) });
+        },
+
+        setUserAdmin(userGuid, isAdmin) {
+            return request(`/api/users/${userGuid}/admin`, { method: "PUT", body: JSON.stringify({ isAdmin }) });
+        },
+
+        deleteUser(userGuid) {
+            return request(`/api/users/${userGuid}`, { method: "DELETE" });
+        },
+
+        searchApplications(params = {}) {
+            const query = new URLSearchParams(params).toString();
+            return request(`/api/applications${query ? `?${query}` : ""}`);
+        },
+
+        createApplication(application) {
+            return request("/api/applications", { method: "POST", body: JSON.stringify(application) });
+        },
+
+        updateApplication(applicationGuid, application) {
+            return request(`/api/applications/${applicationGuid}`, { method: "PUT", body: JSON.stringify(application) });
+        },
+
+        deleteApplication(applicationGuid) {
+            return request(`/api/applications/${applicationGuid}`, { method: "DELETE" });
+        }
+    };
+})();

@@ -1,0 +1,48 @@
+# AuthSPE
+
+Outil centralisé de gestion des utilisateurs et d'authentification (identity provider) pour les applications du Stade Poitevin Escrime. Voir `projet.md` pour le cahier des charges d'origine et `CLAUDE.md` pour le contexte destiné aux assistants IA.
+
+## Structure
+
+- `database/` — schéma SQL Server (tables, vues, procédures stockées) et script de déploiement des migrations
+- `backend/` — API .NET Core 10 (sert aussi le frontend) ; tests unitaires dans `backend/tests/`
+- `frontend/` — pages HTML/Vue.js (sans bundler) + Tailwind CSS
+
+## Démarrage rapide (dev local)
+
+1. Déployer la base de données : voir `database/README.md`
+2. Configurer la chaîne de connexion du backend : `dotnet user-secrets set "ConnectionStrings:AuthSPE" "..."` dans `backend/src/AuthSPE.Api`
+3. Générer le CSS frontend : `cd frontend && npm install && npm run build:css`
+4. Créer le premier administrateur (l'API étant protégée, c'est le seul moyen) :
+   ```bash
+   cd backend/src/AuthSPE.Api
+   dotnet run -- create-admin --email admin@exemple.fr --first-name Prénom --last-name Nom
+   ```
+   Le mot de passe (12 caractères minimum) est demandé sur l'entrée standard, ou lu dans la variable `AUTHSPE_ADMIN_PASSWORD`. Si le compte existe déjà, il reçoit seulement les droits d'administrateur.
+5. Lancer l'API en HTTPS (le cookie de session `__Host-` et l'issuer l'exigent) : `dotnet run --launch-profile https`, puis ouvrir https://localhost:7214
+6. Tests : `dotnet test backend/AuthSPE.slnx`
+
+## OAuth 2.0 / JWT (Phase 2)
+
+| Point d'entrée | Rôle |
+|---|---|
+| `GET /oauth/authorize` | Authorization Code + PKCE S256 obligatoire ; redirige vers la page de connexion si besoin |
+| `POST /oauth/token` | `authorization_code` ou `client_credentials` ; client authentifié en `client_secret_basic` ou `client_secret_post` |
+| `GET /oauth/userinfo` | Profil de l'utilisateur (jeton d'accès utilisateur) |
+| `GET /.well-known/jwks.json` | Clé publique de signature (RS256) |
+| `GET /.well-known/oauth-authorization-server` | Métadonnées du serveur (RFC 8414) |
+
+- **Jetons** : JWT RS256 de 15 min. Jeton utilisateur : `aud` = client_id de l'application, claims `sub` (GUID utilisateur), `email`, `given_name`, `family_name`, `licence`. Jeton client : `aud` = `authspe-api`.
+- **API utilisateurs** (`/api/users`) : recherche, création et modification pour les administrateurs et pour les applications cochées « Autoriser l'API utilisateurs » (jeton `client_credentials`). Mot de passe, droits d'admin et désactivation : administrateurs seulement. `/api/applications` : administrateurs seulement.
+- **Administrateurs** : colonne `Users.IsAdmin`, gérée depuis la page Utilisateurs. Pas de groupes ni de rôles.
+- **Clé de signature** : fichier PEM RSA désigné par `Jwt:SigningKeyPath`. En développement, elle est générée automatiquement dans `backend/src/AuthSPE.Api/App_Data/keys/` (ignoré par git). En production, la générer (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out signing-key.pem`), la placer hors du dépôt et définir `Jwt__SigningKeyPath` et `Jwt__Issuer` (URL publique d'AuthSPE).
+- Exemples de requêtes : `backend/src/AuthSPE.Api/AuthSPE.Api.http`.
+
+## Avancement par phase
+
+- [x] Phase 1 — Socle : base de données, CRUD Applications/Utilisateurs, API, page de login
+- [x] Phase 2 — OAuth 2.0 + JWT : Authorization Code + PKCE, client_credentials, JWKS, API protégée, droits d'admin
+- [ ] Phase 3 — SSO via cookies (session persistante, déconnexion globale)
+- [ ] Phase 4 — MFA (TOTP, WebAuthn)
+- [ ] Phase 5 — Protection anti-DDoS (un limiteur de débit protège déjà login et token)
+- [ ] Webhook de modification d'un utilisateur

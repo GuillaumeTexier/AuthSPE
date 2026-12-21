@@ -1,0 +1,253 @@
+using System.Security.Cryptography;
+using System.Text;
+using AuthSPE.Api.Auth;
+using AuthSPE.Api.Data.Repositories;
+using AuthSPE.Api.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+
+namespace AuthSPE.Api.Controllers;
+
+/// <summary>
+/// OAuth 2.0 authorization server (RFC 6749): Authorization Code grant with mandatory PKCE S256
+/// (RFC 7636) for user sign-in, and client_credentials for applications calling the user API.
+/// No [ApiController]: errors must follow the OAuth formats, not ProblemDetails.
+/// </summary>
+[Route("oauth")]
+public sealed class OAuthController(
+    IApplicationRepository applicationRepository,
+    IAuthorizationCodeRepository authorizationCodeRepository,
+    IUserRepository userRepository,
+    IPasswordHasher passwordHasher,
+    TokenService tokenService,
+    IOptions<JwtOptions> jwtOptions) : ControllerBase
+{
+    private const string LoginPagePath = "/pages/login.html";
+
+    [HttpGet("authorize")]
+    public async Task<IActionResult> Authorize(
+        [FromQuery(Name = "response_type")] string? responseType,
+        [FromQuery(Name = "client_id")] string? clientId,
+        [FromQuery(Name = "redirect_uri")] string? redirectUri,
+        [FromQuery(Name = "state")] string? state,
+        [FromQuery(Name = "code_challenge")] string? codeChallenge,
+        [FromQuery(Name = "code_challenge_method")] string? codeChallengeMethod,
+        CancellationToken cancellationToken)
+    {
+        // RFC 6749 §4.1.2.1: as long as the client and its redirect_uri are not trusted, the error is
+        // shown to the user and never redirected (no open redirect).
+        if (string.IsNullOrEmpty(clientId))
+        {
+            return AuthorizeErrorPage("Paramètre client_id manquant.");
+        }
+
+        var application = await applicationRepository.GetByClientIdAsync(clientId, cancellationToken);
+        if (application is null || !application.IsActive)
+        {
+            return AuthorizeErrorPage("Application inconnue ou désactivée.");
+        }
+
+        if (string.IsNullOrEmpty(redirectUri) || !application.RedirectUris.Contains(redirectUri, StringComparer.Ordinal))
+        {
+            return AuthorizeErrorPage("Adresse de retour (redirect_uri) absente ou non déclarée pour cette application.");
+        }
+
+        // From here on, errors go back to the (trusted) client.
+        if (responseType != "code")
+        {
+            return RedirectToClient(redirectUri, state, ("error", "unsupported_response_type"));
+        }
+
+        if (!Pkce.IsSupportedMethod(codeChallengeMethod) || !Pkce.IsValidChallenge(codeChallenge))
+        {
+            return RedirectToClient(redirectUri, state,
+                ("error", "invalid_request"),
+                ("error_description", "PKCE is required: code_challenge with code_challenge_method=S256."));
+        }
+
+        var session = await HttpContext.AuthenticateAsync(AuthConstants.SessionScheme);
+        if (!session.Succeeded
+            || !Guid.TryParse(session.Principal.FindFirst(AuthConstants.Claims.Subject)?.Value, out var userGuid))
+        {
+            var returnUrl = Request.Path + Request.QueryString;
+            return Redirect($"{LoginPagePath}?returnUrl={Uri.EscapeDataString(returnUrl)}");
+        }
+
+        var code = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
+        await authorizationCodeRepository.CreateAsync(
+            HashAuthorizationCode(code),
+            application.ClientId,
+            userGuid,
+            redirectUri,
+            codeChallenge!,
+            jwtOptions.Value.AuthorizationCodeLifetimeSeconds,
+            cancellationToken);
+
+        return RedirectToClient(redirectUri, state, ("code", code));
+    }
+
+    [HttpPost("token")]
+    [Consumes("application/x-www-form-urlencoded")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public async Task<IActionResult> Token(CancellationToken cancellationToken)
+    {
+        // RFC 6749 §5.1: token responses must never be cached.
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers.Pragma = "no-cache";
+
+        var form = await Request.ReadFormAsync(cancellationToken);
+
+        var (clientId, clientSecret, usedBasicAuth) = ReadClientCredentials(form);
+        if (clientId is null || clientSecret is null)
+        {
+            return TokenError("invalid_client", "Client authentication is required.", StatusCodes.Status401Unauthorized, usedBasicAuth);
+        }
+
+        var client = await applicationRepository.GetSecretByClientIdAsync(clientId, cancellationToken);
+        if (client is null || !client.IsActive || !passwordHasher.Verify(client.ClientSecretHash, clientSecret))
+        {
+            return TokenError("invalid_client", "Client authentication failed.", StatusCodes.Status401Unauthorized, usedBasicAuth);
+        }
+
+        return form["grant_type"].ToString() switch
+        {
+            "authorization_code" => await ExchangeAuthorizationCodeAsync(form, client.ClientId, cancellationToken),
+            "client_credentials" => client.AllowUserApi
+                ? TokenResponse(tokenService.CreateClientAccessToken(client.ClientId))
+                : TokenError("unauthorized_client", "This application is not allowed to use the user API."),
+            "" => TokenError("invalid_request", "grant_type is required."),
+            _ => TokenError("unsupported_grant_type", "Supported grant types: authorization_code, client_credentials.")
+        };
+    }
+
+    [HttpGet("userinfo")]
+    [Authorize(Policy = AuthConstants.UserInfoPolicy)]
+    public async Task<IActionResult> UserInfo(CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(User.FindFirst(AuthConstants.Claims.Subject)?.Value, out var userGuid))
+        {
+            return Unauthorized();
+        }
+
+        var user = await userRepository.GetByGuidAsync(userGuid, cancellationToken);
+        if (user is null || !user.IsActive)
+        {
+            return Unauthorized();
+        }
+
+        return Ok(new
+        {
+            sub = user.UserGuid,
+            email = user.Email,
+            given_name = user.FirstName,
+            family_name = user.LastName,
+            licence = user.LicenceNumber
+        });
+    }
+
+    private async Task<IActionResult> ExchangeAuthorizationCodeAsync(IFormCollection form, string clientId, CancellationToken cancellationToken)
+    {
+        var code = form["code"].ToString();
+        var redirectUri = form["redirect_uri"].ToString();
+        var codeVerifier = form["code_verifier"].ToString();
+
+        if (code.Length == 0 || redirectUri.Length == 0 || codeVerifier.Length == 0)
+        {
+            return TokenError("invalid_request", "code, redirect_uri and code_verifier are required.");
+        }
+
+        // Consumed first, whatever happens next: a code presented with a wrong client, redirect_uri
+        // or verifier is burned, so it cannot be retried.
+        var authorizationCode = await authorizationCodeRepository.ConsumeAsync(HashAuthorizationCode(code), cancellationToken);
+        if (authorizationCode is null
+            || !string.Equals(authorizationCode.ClientId, clientId, StringComparison.Ordinal)
+            || !string.Equals(authorizationCode.RedirectUri, redirectUri, StringComparison.Ordinal)
+            || !Pkce.Verify(codeVerifier, authorizationCode.CodeChallenge))
+        {
+            return TokenError("invalid_grant", "Invalid, expired or already used authorization code.");
+        }
+
+        var user = await userRepository.GetByGuidAsync(authorizationCode.UserGuid, cancellationToken);
+        if (user is null || !user.IsActive)
+        {
+            return TokenError("invalid_grant", "The user account is no longer active.");
+        }
+
+        var subject = new UserTokenSubject(user.UserGuid, user.Email, user.FirstName, user.LastName, user.LicenceNumber);
+        return TokenResponse(tokenService.CreateUserAccessToken(subject, clientId));
+    }
+
+    /// <summary>client_secret_basic (Authorization header, preferred) or client_secret_post (form fields).</summary>
+    private (string? ClientId, string? ClientSecret, bool UsedBasicAuth) ReadClientCredentials(IFormCollection form)
+    {
+        var header = Request.Headers.Authorization.ToString();
+        if (header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header["Basic ".Length..].Trim()));
+                var separator = decoded.IndexOf(':');
+                if (separator > 0)
+                {
+                    // RFC 6749 §2.3.1: both parts are form-urlencoded before being base64-encoded.
+                    return (Uri.UnescapeDataString(decoded[..separator].Replace('+', ' ')),
+                            Uri.UnescapeDataString(decoded[(separator + 1)..].Replace('+', ' ')),
+                            true);
+                }
+            }
+            catch (FormatException)
+            {
+                // Falls through to "no credentials".
+            }
+
+            return (null, null, true);
+        }
+
+        var clientId = form["client_id"].ToString();
+        var clientSecret = form["client_secret"].ToString();
+        return (clientId.Length > 0 ? clientId : null, clientSecret.Length > 0 ? clientSecret : null, false);
+    }
+
+    private static string HashAuthorizationCode(string code) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(code)));
+
+    private RedirectResult RedirectToClient(string redirectUri, string? state, params (string Key, string Value)[] parameters)
+    {
+        var query = parameters.ToDictionary(p => p.Key, p => (string?)p.Value);
+        if (!string.IsNullOrEmpty(state))
+        {
+            query["state"] = state;
+        }
+
+        return Redirect(QueryHelpers.AddQueryString(redirectUri, query));
+    }
+
+    private ContentResult AuthorizeErrorPage(string message) => new()
+    {
+        StatusCode = StatusCodes.Status400BadRequest,
+        ContentType = "text/plain; charset=utf-8",
+        Content = $"Connexion impossible : {message}\nContactez l'administrateur de l'application qui vous a redirigé ici."
+    };
+
+    private OkObjectResult TokenResponse(IssuedToken token) => Ok(new
+    {
+        access_token = token.Token,
+        token_type = "Bearer",
+        expires_in = token.ExpiresInSeconds
+    });
+
+    private ObjectResult TokenError(string error, string description, int statusCode = StatusCodes.Status400BadRequest, bool usedBasicAuth = false)
+    {
+        if (statusCode == StatusCodes.Status401Unauthorized && usedBasicAuth)
+        {
+            Response.Headers.WWWAuthenticate = "Basic realm=\"AuthSPE\"";
+        }
+
+        return StatusCode(statusCode, new { error, error_description = description });
+    }
+}

@@ -1,0 +1,19 @@
+# .NET
+backend/**/bin/
+backend/**/obj/
+
+# Node / Tailwind
+frontend/node_modules/
+frontend/css/tailwind.css
+
+# Secrets / local config (never commit connection strings or credentials)
+# JWT signing key generated in development (backend/src/AuthSPE.Api/App_Data/keys/)
+backend/**/App_Data/
+*.local.json
+.env
+.env.*
+
+# OS / editor
+.vs/
+.vscode/
+*.user
