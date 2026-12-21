@@ -1,13 +1,15 @@
 using AuthSPE.Api.Data.Repositories;
 using AuthSPE.Api.Models.Dtos;
 using AuthSPE.Api.Models.Entities;
+using AuthSPE.Api.Webhooks;
 
 namespace AuthSPE.Api.Services;
 
 public sealed class UserService(
     IUserRepository repository,
     IPasswordHasher passwordHasher,
-    LoginProtectionService loginProtection) : IUserService
+    LoginProtectionService loginProtection,
+    WebhookSignal webhookSignal) : IUserService
 {
     private const string CurrentPasswordAlgorithm = "AspNetCoreIdentityV3";
 
@@ -24,6 +26,8 @@ public sealed class UserService(
             CurrentPasswordAlgorithm,
             cancellationToken);
 
+        // The procedures queue the webhook notifications; send them now rather than at the next poll.
+        webhookSignal.Notify();
         return new CreateUserResponse(userGuid);
     }
 
@@ -42,6 +46,7 @@ public sealed class UserService(
         }
 
         await repository.UpdateAsync(userGuid, request.FirstName, request.LastName, request.LicenceNumber, request.Email, request.IsActive, cancellationToken);
+        webhookSignal.Notify();
         return true;
     }
 
@@ -81,8 +86,11 @@ public sealed class UserService(
         return entities.Select(ToDto).ToList();
     }
 
-    public Task DeleteAsync(Guid userGuid, CancellationToken cancellationToken)
-        => repository.DeleteAsync(userGuid, cancellationToken);
+    public async Task DeleteAsync(Guid userGuid, CancellationToken cancellationToken)
+    {
+        await repository.DeleteAsync(userGuid, cancellationToken);
+        webhookSignal.Notify();
+    }
 
     public async Task<CredentialCheck> VerifyCredentialsAsync(string email, string password, CancellationToken cancellationToken)
     {

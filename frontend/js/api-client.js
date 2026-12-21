@@ -169,6 +169,14 @@ const AuthSpeApi = (() => {
 
         deleteApplication(applicationGuid) {
             return request(`/api/applications/${applicationGuid}`, { method: "DELETE" });
+        },
+
+        webhookDeliveries(applicationGuid) {
+            return request(`/api/applications/${applicationGuid}/webhook/deliveries`);
+        },
+
+        sendWebhookTest(applicationGuid) {
+            return request(`/api/applications/${applicationGuid}/webhook/test`, { method: "POST" });
         }
     };
 })();

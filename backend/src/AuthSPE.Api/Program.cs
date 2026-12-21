@@ -4,6 +4,7 @@ using AuthSPE.Api.Auth.Protection;
 using AuthSPE.Api.Data;
 using AuthSPE.Api.Data.Repositories;
 using AuthSPE.Api.Services;
+using AuthSPE.Api.Webhooks;
 using Microsoft.Extensions.FileProviders;
 
 // "create-admin" is a one-shot maintenance command, not a web host: its arguments must not be
@@ -25,6 +26,7 @@ builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
 builder.Services.AddAuthSpeAuthentication(builder.Configuration);
 builder.Services.AddAuthSpeMfa(builder.Configuration);
 builder.Services.AddAuthSpeProtection(builder.Configuration);
+builder.Services.AddAuthSpeWebhooks(builder.Configuration);
 
 var app = builder.Build();
 

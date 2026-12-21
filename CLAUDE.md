@@ -8,7 +8,7 @@ AuthSPE is a centralized user-management and authentication tool for Stade Poite
 
 Scope from the spec: application management (name, url, client_id, client_secret, redirect URIs, user-modification webhook, guid), user management (nom, prenom, licence, email, hashed password, guid), OAuth 2.0 with JWT, SSO via cookies, REST API to search/create/modify users, login page, DDoS protection, optional MFA (TOTP, WebAuthn). **No groups or roles** — the only privilege is the `Users.IsAdmin` flag.
 
-Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT), 3 (server-side SSO sessions, app-initiated logout) 4 (optional MFA: TOTP, WebAuthn, recovery codes) and 5 (rate limits, per-account lockout, security headers) are done. The webhook remains; back-channel logout and "revoke all sessions" were left out of Phase 3.
+Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT), 3 (server-side SSO sessions, app-initiated logout) 4 (optional MFA: TOTP, WebAuthn, recovery codes) and 5 (rate limits, per-account lockout, security headers) are done, as is the user-modification webhook; back-channel logout and "revoke all sessions" were left out of Phase 3.
 
 ## Commands
 
@@ -41,4 +41,8 @@ Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`;
   - Per-account lockout in `dbo.LoginThrottle`, keyed by the SHA-256 of the normalized email, whether or not the account exists. Password and second-factor failures count; delays are 1/5/15 min, never permanent. `VerifyCredentialsAsync` returns `CredentialCheck` (Success/Invalid/Locked) and never checks the password while locked.
   - `IPasswordHasher.VerifyAsync` runs through `PasswordHashGate` (bounded concurrency; `ServerBusyException` → 503). It checks a dummy hash for unknown accounts or clients, so timing is constant.
   - Kestrel limits are in `Kestrel:Limits`, bound explicitly. Security headers and CSP are set in `ProtectionApplicationBuilderExtensions`; the CSP needs `'unsafe-eval'` for Vue in-DOM templates, so pages must have no inline script or style.
+- **Webhooks** (`Webhooks/`, migration V015):
+  - `sp_User_Create/Update/Delete` queue one row per active application with a `WebhookUrl` in `dbo.WebhookDeliveries`, inside their transaction. `sp_User_Update` does so only on a real change (binary comparison). Password, admin and MFA changes send nothing.
+  - `WebhookDispatcher` (hosted service, woken by `WebhookSignal` after user writes, otherwise polls) leases due rows with `sp_WebhookDelivery_ClaimDue` (UPDLOCK/READPAST). It POSTs a Security Event Token: `TokenService.CreateSecurityEventToken`, typ `secevent+jwt`, aud = client_id, `token_use=webhook`, jti = EventGuid, events = {urn:authspe:event:<type>: {user_guid}}. Minimal content, no personal data.
+  - Delivery uses the `webhooks` HttpClient with no redirects. Any 2xx is delivered; other answers are retried per `Webhooks:RetryDelaysSeconds`, then abandoned.
 - **Frontend** (`frontend/`): static HTML pages each mounting a small Vue 3 app (vendored `js/vendor/vue.global.prod.js`), `js/api-client.js` wraps fetch (401 → login page with `returnUrl`). Tailwind CLI generates `css/tailwind.css`. Style inspired by www.stadepoitevin-escrime.fr.

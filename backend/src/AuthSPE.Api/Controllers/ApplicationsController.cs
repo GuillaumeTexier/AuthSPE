@@ -1,6 +1,7 @@
 using AuthSPE.Api.Auth;
 using AuthSPE.Api.Models.Dtos;
 using AuthSPE.Api.Services;
+using AuthSPE.Api.Webhooks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -15,6 +16,11 @@ public sealed class ApplicationsController(IApplicationService applicationServic
     [HttpPost]
     public async Task<ActionResult<CreateApplicationResponse>> Create(CreateApplicationRequest request, CancellationToken cancellationToken)
     {
+        if (InvalidWebhookUrl(request.WebhookUrl) is { } invalid)
+        {
+            return invalid;
+        }
+
         var response = await applicationService.CreateAsync(request, cancellationToken);
         return CreatedAtAction(nameof(GetByGuid), new { applicationGuid = response.ApplicationGuid }, response);
     }
@@ -41,6 +47,11 @@ public sealed class ApplicationsController(IApplicationService applicationServic
     [HttpPut("{applicationGuid:guid}")]
     public async Task<IActionResult> Update(Guid applicationGuid, UpdateApplicationRequest request, CancellationToken cancellationToken)
     {
+        if (InvalidWebhookUrl(request.WebhookUrl) is { } invalid)
+        {
+            return invalid;
+        }
+
         var updated = await applicationService.UpdateAsync(applicationGuid, request, cancellationToken);
         return updated ? NoContent() : NotFound();
     }
@@ -57,5 +68,29 @@ public sealed class ApplicationsController(IApplicationService applicationServic
     {
         await applicationService.DeleteAsync(applicationGuid, cancellationToken);
         return NoContent();
+    }
+
+    /// <summary>The 20 most recent webhook notifications sent (or to be sent) to the application.</summary>
+    [HttpGet("{applicationGuid:guid}/webhook/deliveries")]
+    public async Task<ActionResult<IReadOnlyList<WebhookDeliveryDto>>> WebhookDeliveries(Guid applicationGuid, CancellationToken cancellationToken) =>
+        Ok(await applicationService.ListWebhookDeliveriesAsync(applicationGuid, cancellationToken));
+
+    /// <summary>Queues a test notification (event urn:authspe:event:test, no user).</summary>
+    [HttpPost("{applicationGuid:guid}/webhook/test")]
+    public async Task<IActionResult> WebhookTest(Guid applicationGuid, CancellationToken cancellationToken) =>
+        await applicationService.SendWebhookTestAsync(applicationGuid, cancellationToken)
+            ? Accepted()
+            : Problem(title: "L'application doit être active et avoir une URL de webhook.", statusCode: StatusCodes.Status409Conflict);
+
+    private ActionResult? InvalidWebhookUrl(string? webhookUrl)
+    {
+        if (string.IsNullOrWhiteSpace(webhookUrl) || WebhookUrl.IsValid(webhookUrl))
+        {
+            return null;
+        }
+
+        ModelState.AddModelError(nameof(CreateApplicationRequest.WebhookUrl),
+            "L'URL du webhook doit être une adresse http(s) complète, par exemple https://app.exemple.fr/webhooks/authspe.");
+        return ValidationProblem(ModelState);
     }
 }

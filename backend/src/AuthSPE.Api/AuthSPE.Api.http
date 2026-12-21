@@ -54,4 +54,8 @@ grant_type=client_credentials&client_id={{clientId}}&client_secret={{clientSecre
 GET {{host}}/api/users?search=dupont
 Authorization: Bearer <access_token>
 
-###
+### Webhook: recent notifications of an application (admin session)
+GET {{host}}/api/applications/<applicationGuid>/webhook/deliveries
+
+### Webhook: send a test notification (event urn:authspe:event:test)
+POST {{host}}/api/applications/<applicationGuid>/webhook/test

@@ -17,4 +17,10 @@ public interface IApplicationService
         CancellationToken cancellationToken);
 
     Task DeleteAsync(Guid applicationGuid, CancellationToken cancellationToken);
+
+    /// <summary>The 20 most recent webhook notifications of the application.</summary>
+    Task<IReadOnlyList<WebhookDeliveryDto>> ListWebhookDeliveriesAsync(Guid applicationGuid, CancellationToken cancellationToken);
+
+    /// <summary>Queues a test notification; false when the application is inactive or has no webhook URL.</summary>
+    Task<bool> SendWebhookTestAsync(Guid applicationGuid, CancellationToken cancellationToken);
 }

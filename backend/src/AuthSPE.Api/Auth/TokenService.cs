@@ -73,6 +73,44 @@ public sealed class TokenService(SigningKeyProvider signingKeys, IOptions<JwtOpt
         ClockSkew = ClockSkew
     };
 
+    /// <summary>Lifetime of a webhook notification: it is signed again at each attempt.</summary>
+    public static readonly TimeSpan SecurityEventTokenLifetime = TimeSpan.FromHours(1);
+
+    public const string SecurityEventTokenType = "secevent+jwt";
+
+    /// <summary>
+    /// Webhook notification as a Security Event Token (RFC 8417): JWT of type "secevent+jwt", signed
+    /// with the same key as every AuthSPE token (the application checks it with /oauth/jwks), for
+    /// the application only (aud = client_id). jti identifies the event: the same value on every
+    /// retry, so the application can ignore a duplicate. Minimal content: the user GUID only.
+    /// </summary>
+    public string CreateSecurityEventToken(string clientId, Guid eventGuid, string eventUri, Guid? userGuid)
+    {
+        var now = timeProvider.GetUtcNow();
+        var eventPayload = new Dictionary<string, object>();
+        if (userGuid is { } guid)
+        {
+            eventPayload["user_guid"] = guid.ToString();
+        }
+
+        return _handler.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = _options.Issuer,
+            Audience = clientId,
+            TokenType = SecurityEventTokenType,
+            Claims = new Dictionary<string, object>
+            {
+                [JwtRegisteredClaimNames.Jti] = eventGuid.ToString(),
+                [AuthConstants.Claims.TokenUse] = AuthConstants.TokenUses.Webhook,
+                ["events"] = new Dictionary<string, object> { [eventUri] = eventPayload }
+            },
+            IssuedAt = now.UtcDateTime,
+            NotBefore = now.UtcDateTime,
+            Expires = now.Add(SecurityEventTokenLifetime).UtcDateTime,
+            SigningCredentials = signingKeys.SigningCredentials
+        });
+    }
+
     private IssuedToken Create(string audience, TimeSpan lifetime, Dictionary<string, object> claims)
     {
         var now = timeProvider.GetUtcNow();

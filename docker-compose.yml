@@ -45,6 +45,8 @@ services:
       ReverseProxy__KnownNetworks: ${AUTHSPE_TRUSTED_PROXIES:-}
       Protection__GlobalPermitPerMinute: ${AUTHSPE_RATE_LIMIT_GLOBAL_PER_MINUTE:-300}
       Protection__AuthPermitPerMinute: ${AUTHSPE_RATE_LIMIT_AUTH_PER_MINUTE:-20}
+      # User-modification webhooks: waits before each retry, in seconds (then abandoned).
+      Webhooks__RetryDelaysSeconds: ${AUTHSPE_WEBHOOK_RETRY_DELAYS:-60,300,1800,7200,43200}
     # RSA signing key (PEM) and MFA encryption key (32 raw bytes), generated once on the host and
     # never committed (see README).
     volumes:

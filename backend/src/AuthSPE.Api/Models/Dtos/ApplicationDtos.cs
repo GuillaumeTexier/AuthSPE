@@ -35,3 +35,19 @@ public sealed record UpdateApplicationRequest(
     bool AllowUserApi = false);
 
 public sealed record RegenerateApplicationSecretResponse(string ClientSecret);
+
+/// <summary>
+/// One webhook notification. Status: pending (to be sent or retried at NextAttemptAtUtc), delivered,
+/// abandoned (no attempt left, or the application no longer takes webhooks).
+/// </summary>
+public sealed record WebhookDeliveryDto(
+    Guid EventGuid,
+    string EventType,
+    Guid? UserGuid,
+    DateTime CreatedAtUtc,
+    string Status,
+    int AttemptCount,
+    DateTime? LastAttemptAtUtc,
+    int? LastStatusCode,
+    string? LastError,
+    DateTime? NextAttemptAtUtc);

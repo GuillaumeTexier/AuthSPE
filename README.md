@@ -139,6 +139,35 @@ Toutes les limites sont par adresse IP. Derrière un proxy, AuthSPE ne voit que 
   ```
   On peut ajouter `limit_req` / `limit_conn` côté proxy pour filtrer encore plus tôt. Une attaque volumétrique (saturation du réseau) ne peut être arrêtée que par l'hébergeur ou un service comme Cloudflare, en amont du serveur.
 
+## Webhook de modification d'un utilisateur
+
+À chaque **création** ou **modification** d'un utilisateur, AuthSPE prévient **toutes les applications actives qui ont une URL de webhook**. Est une modification : nom, prénom, email, licence ou activation, y compris une désactivation. Un changement de mot de passe, de droits d'admin ou de MFA ne déclenche rien.
+
+- **Avis minimal** : la notification ne contient que le type d'événement et le GUID de l'utilisateur, aucune donnée personnelle. Pour connaître les nouvelles valeurs, l'application lit l'utilisateur avec `GET /api/users/{guid}` et un jeton `client_credentials` : il lui faut donc la case « Autoriser l'API utilisateurs ».
+- **Format** : `POST` sur l'URL du webhook, avec `Content-Type: application/secevent+jwt`. Le corps est un JWT signé (« Security Event Token », RFC 8417), par exemple :
+  ```json
+  { "iss": "https://auth.exemple.fr", "aud": "<client_id de l'application>", "iat": 1797873121, "exp": 1797876721,
+    "jti": "0335317c-…", "token_use": "webhook",
+    "events": { "urn:authspe:event:user-updated": { "user_guid": "262c9b16-…" } } }
+  ```
+  Événements : `urn:authspe:event:user-created`, `urn:authspe:event:user-updated`, et `urn:authspe:event:test` (bouton « Envoyer un test », sans `user_guid`).
+- **Vérifications par l'application**, avec la bibliothèque JWT qu'elle utilise déjà pour les jetons d'AuthSPE :
+  - signature RS256 avec la clé de `/.well-known/jwks.json` (même `kid` que les autres jetons) ;
+  - `iss` = l'URL d'AuthSPE ;
+  - `aud` = son propre `client_id` ;
+  - `typ` = `secevent+jwt` ;
+  - `token_use` = `webhook` ;
+  - expiration (1 h).
+- **Réponse** : un code 2xx (202 conseillé), rapide (10 s au plus), avant tout traitement long.
+  - Toute autre réponse, une redirection (jamais suivie), un délai dépassé ou une erreur réseau est un échec.
+  - Après un échec, AuthSPE réessaie après 1 min, 5 min, 30 min, 2 h et 12 h, puis abandonne.
+  - Le `jti` est le même à chaque essai : l'ignorer s'il a déjà été traité.
+  - L'ordre d'arrivée n'est pas garanti : relire l'utilisateur donne toujours son état actuel.
+- **Fiabilité** : la notification est enregistrée en base (`WebhookDeliveries`) dans la même transaction que la modification. Rien n'est perdu si l'application ou AuthSPE est arrêté ; l'envoi reprend au redémarrage.
+- **Suivi** : dans la page Applications, « Modifier » une application qui a un webhook affiche ses 20 derniers envois (état, essais, dernière réponse) et un bouton « Envoyer un test ». Les endpoints correspondants sont `GET /api/applications/{guid}/webhook/deliveries` et `POST /api/applications/{guid}/webhook/test`. L'historique est purgé après 30 jours.
+- **URL** : adresse `http(s)` complète, sans identifiants. HTTPS sur Internet ; HTTP seulement pour une application jointe sur le réseau interne du serveur.
+- **Réglages** : section `Webhooks` (délais `RetryDelaysSeconds` / `AUTHSPE_WEBHOOK_RETRY_DELAYS`, délai de réponse, fréquence de vérification ; `Enabled: false` pour qu'une instance n'envoie rien).
+
 ## Avancement par phase
 
 - [x] Phase 1 — Socle : base de données, CRUD Applications/Utilisateurs, API, page de login
@@ -146,4 +175,4 @@ Toutes les limites sont par adresse IP. Derrière un proxy, AuthSPE ne voit que 
 - [x] Phase 3 — SSO via cookies : sessions en base, « Rester connecté », déconnexion initiée par l'application. Pas encore fait : déconnexion back-channel des applications, fermeture de toutes les sessions d'un utilisateur.
 - [x] Phase 4 — MFA facultative : TOTP, clés WebAuthn, codes de secours, réinitialisation par un admin
 - [x] Phase 5 — Protection : limites par IP (globale, connexion, MFA), blocage temporaire par compte, hachage borné, limites Kestrel, en-têtes de sécurité, reverse proxy de confiance
-- [ ] Webhook de modification d'un utilisateur
+- [x] Webhook de modification d'un utilisateur : jeton signé (SET), avis minimal, file en base avec reprises, suivi dans la page Applications

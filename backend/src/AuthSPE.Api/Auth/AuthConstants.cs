@@ -51,5 +51,8 @@ public static class AuthConstants
         public const string Session = "session";
         public const string User = "user";
         public const string Client = "client";
+
+        /// <summary>Webhook notification (Security Event Token): accepted by no scheme.</summary>
+        public const string Webhook = "webhook";
     }
 }

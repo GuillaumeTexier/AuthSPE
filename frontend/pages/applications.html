@@ -44,7 +44,7 @@
                 </div>
                 <div>
                     <label class="block text-sm font-medium text-gray-700">Webhook (optionnel)</label>
-                    <input v-model="form.webhookUrl" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
+                    <input v-model="form.webhookUrl" type="url" placeholder="https://app.exemple.fr/webhooks/authspe" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
                 </div>
                 <div class="sm:col-span-2">
                     <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
@@ -71,6 +71,52 @@
                     </button>
                 </div>
             </form>
+        </section>
+
+        <section v-if="editingGuid && form.webhookUrl" class="bg-white rounded-xl shadow p-6 mb-8">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
+                <h2 class="font-semibold">Webhook — envois récents</h2>
+                <div class="flex gap-3">
+                    <button type="button" @click="loadDeliveries" class="rounded-md border px-4 py-2 text-sm font-medium">Actualiser</button>
+                    <button type="button" @click="sendWebhookTest" class="rounded-md bg-club-navy px-4 py-2 text-sm text-white font-medium hover:bg-opacity-90">Envoyer un test</button>
+                </div>
+            </div>
+            <p class="text-sm text-gray-500 mb-4">
+                À chaque création ou modification d'un utilisateur, l'application reçoit un jeton signé (événement et identifiant de l'utilisateur).
+                En cas d'échec, l'envoi est retenté après 1 min, 5 min, 30 min, 2 h et 12 h.
+            </p>
+            <p v-if="webhookMessage" class="mb-3 text-sm text-green-700">{{ webhookMessage }}</p>
+            <table class="w-full text-sm text-left">
+                <thead>
+                    <tr class="border-b text-gray-500">
+                        <th class="py-2">Date</th>
+                        <th class="py-2">Événement</th>
+                        <th class="py-2">État</th>
+                        <th class="py-2">Essais</th>
+                        <th class="py-2">Dernière réponse</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="delivery in deliveries" :key="delivery.eventGuid" class="border-b align-top">
+                        <td class="py-2 whitespace-nowrap">{{ formatDate(delivery.createdAtUtc) }}</td>
+                        <td class="py-2">{{ eventLabel(delivery.eventType) }}</td>
+                        <td class="py-2">
+                            <span class="rounded-full px-2 py-0.5 text-xs font-medium" :class="statusClass(delivery)">{{ statusLabel(delivery) }}</span>
+                            <span v-if="delivery.nextAttemptAtUtc && delivery.attemptCount > 0" class="block text-xs text-gray-500 mt-1">
+                                vers {{ formatDate(delivery.nextAttemptAtUtc) }}
+                            </span>
+                        </td>
+                        <td class="py-2">{{ delivery.attemptCount }}</td>
+                        <td class="py-2">
+                            <span v-if="delivery.lastStatusCode && !delivery.lastError">HTTP {{ delivery.lastStatusCode }}</span>
+                            <span v-if="delivery.lastError" class="text-club-red">{{ delivery.lastError }}</span>
+                        </td>
+                    </tr>
+                    <tr v-if="!deliveries.length">
+                        <td colspan="5" class="py-6 text-center text-gray-400">{{ deliveriesLoading ? "Chargement..." : "Aucun envoi pour l'instant." }}</td>
+                    </tr>
+                </tbody>
+            </table>
         </section>
 
         <section class="bg-white rounded-xl shadow p-6">
