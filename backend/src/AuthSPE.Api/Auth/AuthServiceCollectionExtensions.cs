@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using AuthSPE.Api.Data.Repositories;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Options;
 
@@ -9,8 +10,8 @@ namespace AuthSPE.Api.Auth;
 public static class AuthServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers token issuance, the three JWT bearer schemes, the authorization policies and the
-    /// brute-force rate limiter. All schemes share the same RSA public key.
+    /// Registers token issuance, the session scheme and the two JWT bearer schemes, the authorization
+    /// policies and the brute-force rate limiter. Both JWT schemes share the same RSA public key.
     /// </summary>
     public static IServiceCollection AddAuthSpeAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
@@ -30,53 +31,21 @@ public static class AuthServiceCollectionExtensions
         services.AddSingleton<TokenService>();
         services.AddScoped<IAuthorizationCodeRepository, AuthorizationCodeRepository>();
 
+        services.AddOptions<SessionOptions>()
+            .Bind(configuration.GetSection(SessionOptions.SectionName))
+            .Validate(o => o.IdleTimeoutMinutes > 0 && o.MaxLifetimeHours > 0 && o.PersistentLifetimeDays > 0,
+                "Session lifetimes must be positive.")
+            .ValidateOnStart();
+        services.AddScoped<ISessionRepository, SessionRepository>();
+        services.AddScoped<SessionManager>();
+
+        // Session: opaque cookie checked against dbo.Sessions (SessionAuthenticationHandler).
+        // The two other schemes are JWTs signed by AuthSPE.
         services.AddAuthentication(AuthConstants.SessionScheme)
-            .AddJwtBearer(AuthConstants.SessionScheme)
+            .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(
+                AuthConstants.SessionScheme, configureOptions: null)
             .AddJwtBearer(AuthConstants.ClientBearerScheme)
             .AddJwtBearer(AuthConstants.UserAccessScheme);
-
-        ConfigureScheme(services, AuthConstants.SessionScheme, AuthConstants.SessionAudience, options =>
-        {
-            options.Events = new JwtBearerEvents
-            {
-                // The session JWT only ever travels in the HttpOnly cookie, never in a header.
-                OnMessageReceived = context =>
-                {
-                    var token = context.Request.Cookies[AuthConstants.SessionCookieName];
-                    if (string.IsNullOrEmpty(token))
-                    {
-                        context.NoResult();
-                    }
-                    else
-                    {
-                        context.Token = token;
-                    }
-
-                    return Task.CompletedTask;
-                },
-                // Re-reads the user on each request: deactivation and admin removal apply at once.
-                OnTokenValidated = async context =>
-                {
-                    if (!HasTokenUse(context, AuthConstants.TokenUses.Session)
-                        || !Guid.TryParse(context.Principal!.FindFirst(AuthConstants.Claims.Subject)?.Value, out var userGuid))
-                    {
-                        context.Fail("Not a session token.");
-                        return;
-                    }
-
-                    var users = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
-                    var user = await users.GetByGuidAsync(userGuid, context.HttpContext.RequestAborted);
-                    if (user is null || !user.IsActive)
-                    {
-                        context.Fail("Unknown or inactive user.");
-                        return;
-                    }
-
-                    var identity = (System.Security.Claims.ClaimsIdentity)context.Principal.Identity!;
-                    identity.AddClaim(new(AuthConstants.Claims.IsAdmin, user.IsAdmin ? "true" : "false"));
-                }
-            };
-        });
 
         ConfigureScheme(services, AuthConstants.ClientBearerScheme, AuthConstants.ApiAudience, options =>
         {

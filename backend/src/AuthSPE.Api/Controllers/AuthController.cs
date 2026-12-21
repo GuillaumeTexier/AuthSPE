@@ -8,12 +8,12 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace AuthSPE.Api.Controllers;
 
 /// <summary>
-/// AuthSPE's own session: the login page posts here, which sets the HttpOnly session cookie used by
-/// the admin pages and by /oauth/authorize to know who is signed in.
+/// AuthSPE's own SSO session: the login page posts here, which opens a server-side session and sets
+/// the HttpOnly session cookie used by the admin pages and by /oauth/authorize to know who is signed in.
 /// </summary>
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(IUserService userService, TokenService tokenService) : ControllerBase
+public sealed class AuthController(IUserService userService, SessionManager sessionManager) : ControllerBase
 {
     [HttpPost("login")]
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
@@ -25,17 +25,16 @@ public sealed class AuthController(IUserService userService, TokenService tokenS
             return Unauthorized();
         }
 
-        var session = tokenService.CreateSessionToken(user.UserGuid);
-        Response.Cookies.Append(AuthConstants.SessionCookieName, session.Token, SessionCookieOptions(session.ExpiresAt));
+        await sessionManager.SignInAsync(HttpContext, user.UserGuid, request.RememberMe, cancellationToken);
 
         var redirectUrl = ReturnUrlValidator.IsLocal(request.ReturnUrl) ? request.ReturnUrl : null;
         return Ok(new LoginResponse(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin, redirectUrl));
     }
 
     [HttpPost("logout")]
-    public IActionResult Logout()
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
     {
-        Response.Cookies.Delete(AuthConstants.SessionCookieName, SessionCookieOptions(expiresAt: null));
+        await sessionManager.SignOutAsync(HttpContext, cancellationToken);
         return NoContent();
     }
 
@@ -53,16 +52,4 @@ public sealed class AuthController(IUserService userService, TokenService tokenS
             ? Unauthorized()
             : Ok(new CurrentUserResponse(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin));
     }
-
-    // Lax (not Strict) so that the cookie is sent when a client application redirects the browser
-    // to /oauth/authorize; cross-site POSTs (CSRF) still never carry it.
-    private static CookieOptions SessionCookieOptions(DateTimeOffset? expiresAt) => new()
-    {
-        HttpOnly = true,
-        Secure = true,
-        SameSite = SameSiteMode.Lax,
-        Path = "/",
-        IsEssential = true,
-        Expires = expiresAt
-    };
 }

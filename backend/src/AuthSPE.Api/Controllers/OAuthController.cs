@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using AuthSPE.Api.Auth;
 using AuthSPE.Api.Data.Repositories;
@@ -9,7 +8,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
 
 namespace AuthSPE.Api.Controllers;
 
@@ -25,6 +23,7 @@ public sealed class OAuthController(
     IUserRepository userRepository,
     IPasswordHasher passwordHasher,
     TokenService tokenService,
+    SessionManager sessionManager,
     IOptions<JwtOptions> jwtOptions) : ControllerBase
 {
     private const string LoginPagePath = "/pages/login.html";
@@ -78,9 +77,9 @@ public sealed class OAuthController(
             return Redirect($"{LoginPagePath}?returnUrl={Uri.EscapeDataString(returnUrl)}");
         }
 
-        var code = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
+        var code = OpaqueToken.Generate();
         await authorizationCodeRepository.CreateAsync(
-            HashAuthorizationCode(code),
+            OpaqueToken.Hash(code),
             application.ClientId,
             userGuid,
             redirectUri,
@@ -125,6 +124,33 @@ public sealed class OAuthController(
         };
     }
 
+    /// <summary>
+    /// Application-initiated logout (in the manner of OpenID Connect RP-Initiated Logout): closes the
+    /// SSO session, then sends the user back to the application when post_logout_redirect_uri is
+    /// declared for it, or to the login page otherwise. GET, so that an application can simply
+    /// redirect the browser here; a third-party link can at worst sign the user out.
+    /// </summary>
+    [HttpGet("logout")]
+    public async Task<IActionResult> Logout(
+        [FromQuery(Name = "client_id")] string? clientId,
+        [FromQuery(Name = "post_logout_redirect_uri")] string? postLogoutRedirectUri,
+        [FromQuery(Name = "state")] string? state,
+        CancellationToken cancellationToken)
+    {
+        await sessionManager.SignOutAsync(HttpContext, cancellationToken);
+
+        if (!string.IsNullOrEmpty(clientId) && !string.IsNullOrEmpty(postLogoutRedirectUri))
+        {
+            var application = await applicationRepository.GetByClientIdAsync(clientId, cancellationToken);
+            if (application is not null && PostLogoutRedirectValidator.IsAllowed(application, postLogoutRedirectUri))
+            {
+                return RedirectToClient(postLogoutRedirectUri, state);
+            }
+        }
+
+        return Redirect($"{LoginPagePath}?loggedOut=1");
+    }
+
     [HttpGet("userinfo")]
     [Authorize(Policy = AuthConstants.UserInfoPolicy)]
     public async Task<IActionResult> UserInfo(CancellationToken cancellationToken)
@@ -163,7 +189,7 @@ public sealed class OAuthController(
 
         // Consumed first, whatever happens next: a code presented with a wrong client, redirect_uri
         // or verifier is burned, so it cannot be retried.
-        var authorizationCode = await authorizationCodeRepository.ConsumeAsync(HashAuthorizationCode(code), cancellationToken);
+        var authorizationCode = await authorizationCodeRepository.ConsumeAsync(OpaqueToken.Hash(code), cancellationToken);
         if (authorizationCode is null
             || !string.Equals(authorizationCode.ClientId, clientId, StringComparison.Ordinal)
             || !string.Equals(authorizationCode.RedirectUri, redirectUri, StringComparison.Ordinal)
@@ -212,9 +238,6 @@ public sealed class OAuthController(
         var clientSecret = form["client_secret"].ToString();
         return (clientId.Length > 0 ? clientId : null, clientSecret.Length > 0 ? clientSecret : null, false);
     }
-
-    private static string HashAuthorizationCode(string code) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(code)));
 
     private RedirectResult RedirectToClient(string redirectUri, string? state, params (string Key, string Value)[] parameters)
     {

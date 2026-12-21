@@ -32,8 +32,11 @@ public sealed record UpdateUserPasswordRequest(string Password);
 /// <summary>Admin-only: granting admin rights is never part of <see cref="UpdateUserRequest"/>.</summary>
 public sealed record SetUserAdminRequest(bool IsAdmin);
 
-/// <summary>ReturnUrl is optional: a local path to go back to after login (e.g. /oauth/authorize?...).</summary>
-public sealed record LoginRequest(string Email, string Password, string? ReturnUrl = null);
+/// <summary>
+/// ReturnUrl is optional: a local path to go back to after login (e.g. /oauth/authorize?...).
+/// RememberMe ("Rester connecté") opens a persistent session whose cookie survives the browser closing.
+/// </summary>
+public sealed record LoginRequest(string Email, string Password, string? ReturnUrl = null, bool RememberMe = false);
 
 /// <summary>RedirectUrl is the validated ReturnUrl, or null when absent or unsafe.</summary>
 public sealed record LoginResponse(

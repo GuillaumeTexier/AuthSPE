@@ -25,6 +25,11 @@ grant_type=authorization_code&code=<code>&redirect_uri={{redirectUri}}&code_veri
 GET {{host}}/oauth/userinfo
 Authorization: Bearer <access_token>
 
+### Application-initiated logout (closes the SSO session)
+# Open in a browser. post_logout_redirect_uri must be the application's URL or one of its
+# redirect URIs, exactly; otherwise the user lands on the login page (?loggedOut=1).
+#    {{host}}/oauth/logout?client_id=app-test&post_logout_redirect_uri=https%3A%2F%2Foauth.pstmn.io%2Fv1%2Fcallback&state=xyz
+
 ### client_credentials (the application must have "Autoriser l'API utilisateurs")
 POST {{host}}/oauth/token
 Content-Type: application/x-www-form-urlencoded

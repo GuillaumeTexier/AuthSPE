@@ -32,3 +32,4 @@ Créer un nouveau fichier `migrations/VNNN__description.sql` (numéro suivant, d
 - `V009` (Phase 2) : `Users.IsAdmin` et `sp_User_SetAdmin`.
 - `V010` (Phase 2) : `Applications.AllowUserApi` (droit d'utiliser l'API utilisateurs en `client_credentials`) et `sp_Application_GetByClientId`.
 - `V011` (Phase 2) : table `AuthorizationCodes` (codes OAuth hachés, à usage unique) et ses procédures.
+- `V012` (Phase 3) : table `Sessions` (sessions SSO, jeton de cookie haché, expiration glissante, révocation) et ses procédures.

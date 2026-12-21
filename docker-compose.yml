@@ -35,8 +35,10 @@ services:
       ConnectionStrings__AuthSPE: "Server=${AUTHSPE_DB_SERVER};Database=${AUTHSPE_DB_NAME:-AuthSPE};User Id=${AUTHSPE_DB_USER};Password=${AUTHSPE_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
       Jwt__Issuer: ${AUTHSPE_ISSUER:?Set AUTHSPE_ISSUER in .env}
       Jwt__SigningKeyPath: /run/secrets/authspe/signing-key.pem
-      Jwt__SessionLifetimeMinutes: ${AUTHSPE_SESSION_LIFETIME_MINUTES:-480}
       Jwt__AccessTokenLifetimeMinutes: ${AUTHSPE_ACCESS_TOKEN_LIFETIME_MINUTES:-15}
+      Session__IdleTimeoutMinutes: ${AUTHSPE_SESSION_IDLE_TIMEOUT_MINUTES:-480}
+      Session__MaxLifetimeHours: ${AUTHSPE_SESSION_MAX_LIFETIME_HOURS:-24}
+      Session__PersistentLifetimeDays: ${AUTHSPE_SESSION_PERSISTENT_LIFETIME_DAYS:-30}
     # RSA signing key (PEM), generated once on the host and never committed (see README).
     volumes:
       - ./secrets:/run/secrets/authspe:ro

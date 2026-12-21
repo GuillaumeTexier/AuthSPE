@@ -50,13 +50,13 @@ public sealed class TokenServiceTests
         var token = CreateService(DateTimeOffset.UtcNow).CreateClientAccessToken("app-escrime");
 
         Assert.True((await ValidateAsync(token.Token, SigningKeys, AuthConstants.ApiAudience)).IsValid);
-        Assert.False((await ValidateAsync(token.Token, SigningKeys, AuthConstants.SessionAudience)).IsValid);
+        Assert.False((await ValidateAsync(token.Token, SigningKeys, "app-escrime")).IsValid);
     }
 
     [Fact]
-    public async Task SessionToken_IsRejectedAsApiToken()
+    public async Task UserAccessToken_IsRejectedAsApiToken()
     {
-        var token = CreateService(DateTimeOffset.UtcNow).CreateSessionToken(User.UserGuid);
+        var token = CreateService(DateTimeOffset.UtcNow).CreateUserAccessToken(User, "app-escrime");
 
         var result = await ValidateAsync(token.Token, SigningKeys, AuthConstants.ApiAudience);
 

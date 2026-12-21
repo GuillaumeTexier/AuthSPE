@@ -8,7 +8,7 @@ AuthSPE is a centralized user-management and authentication tool for Stade Poite
 
 Scope from the spec: application management (name, url, client_id, client_secret, redirect URIs, user-modification webhook, guid), user management (nom, prenom, licence, email, hashed password, guid), OAuth 2.0 with JWT, SSO via cookies, REST API to search/create/modify users, login page, DDoS protection, optional MFA (TOTP, WebAuthn). **No groups or roles** — the only privilege is the `Users.IsAdmin` flag.
 
-Status: Phases 1 (CRUD foundation) and 2 (OAuth 2.0 + JWT) are done. Phase 3 (persistent SSO, global logout), 4 (MFA), 5 (DDoS) and the webhook remain.
+Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT) and 3 (server-side SSO sessions, app-initiated logout) are done. Phase 4 (MFA), 5 (DDoS) and the webhook remain; back-channel logout and "revoke all sessions" were left out of Phase 3.
 
 ## Commands
 
@@ -29,8 +29,8 @@ Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`;
 
 - **Database** (`database/migrations/VNNN__*.sql`): SQL Server 2025. The backend never touches tables: only views (`vw_*`) and stored procedures (`sp_*`). Views never expose `PasswordHash` / `ClientSecretHash`; only the dedicated `*ForAuth` / `GetSecretHash*` procs do. Never edit an applied migration — add a new one (`CREATE OR ALTER` for views/procs).
 - **Backend** (`backend/src/AuthSPE.Api`, .NET 10, `Microsoft.Data.SqlClient`, no ORM): Controllers → Services → Repositories (one method per stored proc). Secrets (connection string, signing key) never go in `appsettings*.json`: user-secrets / env vars / PEM file.
-- **Auth** (`Auth/`): hand-written OAuth server, JWT RS256 via `JsonWebTokenHandler`, key in a PEM file (`SigningKeyProvider`, kid = RFC 7638 thumbprint). Three JwtBearer schemes, each accepting a single `token_use`:
-  - `Session` — AuthSPE's own login, JWT in the `__Host-authspe_session` HttpOnly cookie; user and `IsAdmin` re-read from the DB on every request.
+- **Auth** (`Auth/`): hand-written OAuth server, JWT RS256 via `JsonWebTokenHandler`, key in a PEM file (`SigningKeyProvider`, kid = RFC 7638 thumbprint). Three schemes, each yielding a single `token_use`:
+  - `Session` — AuthSPE's own SSO session (not a JWT): opaque random token (`OpaqueToken`) in the `__Host-authspe_session` HttpOnly cookie, SHA-256 hash in `dbo.Sessions`. `SessionManager` opens/revokes it; `SessionAuthenticationHandler` checks it via `sp_Session_Validate` on every request (sliding idle expiry, user active, `IsAdmin`). Lifetimes in the `Session` config section. `GET /oauth/logout` closes it and redirects only to the app's `Url` or a declared redirect URI (`PostLogoutRedirectValidator`).
   - `ClientBearer` — `client_credentials` tokens (`aud=authspe-api`), app must be active with `AllowUserApi`.
   - `UserAccess` — user tokens issued to apps (`aud=client_id`), only for `/oauth/userinfo`.
   Authorization codes are stored hashed (SHA-256), single-use, 60 s, PKCE S256 mandatory, exact redirect_uri match.

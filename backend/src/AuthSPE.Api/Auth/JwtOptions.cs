@@ -8,8 +8,6 @@ public sealed class JwtOptions
     /// <summary>Public base URL of AuthSPE (e.g. https://auth.stadepoitevin-escrime.fr), used as "iss".</summary>
     public string Issuer { get; set; } = string.Empty;
 
-    public int SessionLifetimeMinutes { get; set; } = 480;
-
     public int AccessTokenLifetimeMinutes { get; set; } = 15;
 
     public int AuthorizationCodeLifetimeSeconds { get; set; } = 60;

@@ -3,6 +3,9 @@ Vue.createApp({
         return {
             email: "",
             password: "",
+            rememberMe: false,
+            // Set by /oauth/logout when no application return address applies.
+            loggedOut: new URLSearchParams(window.location.search).has("loggedOut"),
             errorMessage: "",
             connectedUser: null,
             isSubmitting: false
@@ -11,11 +14,12 @@ Vue.createApp({
     methods: {
         async submitLogin() {
             this.errorMessage = "";
+            this.loggedOut = false;
             this.isSubmitting = true;
             try {
                 // The server validates returnUrl (local paths only) and sends it back as redirectUrl.
                 const returnUrl = new URLSearchParams(window.location.search).get("returnUrl");
-                const user = await AuthSpeApi.login(this.email, this.password, returnUrl);
+                const user = await AuthSpeApi.login(this.email, this.password, returnUrl, this.rememberMe);
 
                 if (user.redirectUrl) {
                     window.location.assign(user.redirectUrl);

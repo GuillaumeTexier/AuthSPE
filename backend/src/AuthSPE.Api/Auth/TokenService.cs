@@ -22,17 +22,6 @@ public sealed class TokenService(SigningKeyProvider signingKeys, IOptions<JwtOpt
     private readonly JsonWebTokenHandler _handler = new();
     private readonly JwtOptions _options = options.Value;
 
-    /// <summary>AuthSPE's own admin session, stored in the HttpOnly session cookie.</summary>
-    public IssuedToken CreateSessionToken(Guid userGuid) =>
-        Create(
-            AuthConstants.SessionAudience,
-            TimeSpan.FromMinutes(_options.SessionLifetimeMinutes),
-            new Dictionary<string, object>
-            {
-                [AuthConstants.Claims.Subject] = userGuid.ToString(),
-                [AuthConstants.Claims.TokenUse] = AuthConstants.TokenUses.Session
-            });
-
     /// <summary>Access token issued to <paramref name="clientId"/> on behalf of a user (authorization_code grant).</summary>
     public IssuedToken CreateUserAccessToken(UserTokenSubject user, string clientId)
     {

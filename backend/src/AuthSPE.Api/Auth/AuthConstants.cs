@@ -2,7 +2,7 @@ namespace AuthSPE.Api.Auth;
 
 public static class AuthConstants
 {
-    /// <summary>AuthSPE's own admin session: JWT in an HttpOnly cookie.</summary>
+    /// <summary>AuthSPE's own SSO session: opaque token in an HttpOnly cookie, checked against dbo.Sessions.</summary>
     public const string SessionScheme = "Session";
 
     /// <summary>Client application token (client_credentials) in the Authorization header.</summary>
@@ -21,7 +21,6 @@ public static class AuthConstants
     /// <summary>__Host- prefix: Secure, Path=/ and no Domain are enforced by the browser.</summary>
     public const string SessionCookieName = "__Host-authspe_session";
 
-    public const string SessionAudience = "authspe";
     public const string ApiAudience = "authspe-api";
 
     public static class Claims
@@ -41,6 +40,7 @@ public static class AuthConstants
     /// <summary>
     /// Value of the token_use claim. Each scheme accepts a single kind, so a token issued for
     /// one purpose can never be replayed for another, even when audiences happen to collide.
+    /// "session" is only ever set by SessionAuthenticationHandler, never written into a JWT.
     /// </summary>
     public static class TokenUses
     {

@@ -46,6 +46,7 @@ Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/auths
 | `GET /oauth/authorize` | Authorization Code + PKCE S256 obligatoire ; redirige vers la page de connexion si besoin |
 | `POST /oauth/token` | `authorization_code` ou `client_credentials` ; client authentifié en `client_secret_basic` ou `client_secret_post` |
 | `GET /oauth/userinfo` | Profil de l'utilisateur (jeton d'accès utilisateur) |
+| `GET /oauth/logout` | Déconnexion initiée par l'application : ferme la session SSO (Phase 3) |
 | `GET /.well-known/jwks.json` | Clé publique de signature (RS256) |
 | `GET /.well-known/oauth-authorization-server` | Métadonnées du serveur (RFC 8414) |
 
@@ -55,11 +56,24 @@ Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/auths
 - **Clé de signature** : fichier PEM RSA désigné par `Jwt:SigningKeyPath`. En développement, elle est générée automatiquement dans `backend/src/AuthSPE.Api/App_Data/keys/` (ignoré par git). En production, la générer (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out signing-key.pem`), la placer hors du dépôt et définir `Jwt__SigningKeyPath` et `Jwt__Issuer` (URL publique d'AuthSPE).
 - Exemples de requêtes : `backend/src/AuthSPE.Api/AuthSPE.Api.http`.
 
+## SSO (Phase 3)
+
+- **Session** : après la connexion, le cookie `__Host-authspe_session` (HttpOnly, Secure, SameSite=Lax) contient un jeton aléatoire opaque. La table `Sessions` n'en garde que le hash SHA-256. Chaque requête vérifie la session en base (`sp_Session_Validate`) : une déconnexion, une désactivation du compte ou un retrait des droits d'admin s'appliquent immédiatement. Toutes les applications qui passent par `/oauth/authorize` partagent cette session : l'utilisateur ne saisit son mot de passe qu'une fois.
+- **Durées** (section `Session` de la configuration, variables `AUTHSPE_SESSION_*` en Docker) :
+  - session normale : cookie de navigateur, fermée après `IdleTimeoutMinutes` (480) d'inactivité, et au plus tard après `MaxLifetimeHours` (24) ;
+  - « Rester connecté sur cet appareil » : session et cookie de `PersistentLifetimeDays` (30 jours).
+- **Déconnexion depuis une application** : rediriger le navigateur vers `/oauth/logout?client_id=…&post_logout_redirect_uri=…&state=…`.
+  - La session SSO est toujours fermée.
+  - L'utilisateur revient ensuite sur `post_logout_redirect_uri`, avec `state`, seulement si cette adresse est **exactement** l'URL de l'application ou l'une de ses URLs de retour déclarées. Sinon, il arrive sur la page de connexion.
+  - Les jetons d'accès déjà émis restent valables jusqu'à leur expiration (15 min).
+  - Chaque application ferme sa propre session locale.
+  - Le point d'entrée est annoncé comme `end_session_endpoint` dans les métadonnées.
+
 ## Avancement par phase
 
 - [x] Phase 1 — Socle : base de données, CRUD Applications/Utilisateurs, API, page de login
 - [x] Phase 2 — OAuth 2.0 + JWT : Authorization Code + PKCE, client_credentials, JWKS, API protégée, droits d'admin
-- [ ] Phase 3 — SSO via cookies (session persistante, déconnexion globale)
+- [x] Phase 3 — SSO via cookies : sessions en base, « Rester connecté », déconnexion initiée par l'application. Pas encore fait : déconnexion back-channel des applications, fermeture de toutes les sessions d'un utilisateur.
 - [ ] Phase 4 — MFA (TOTP, WebAuthn)
 - [ ] Phase 5 — Protection anti-DDoS (un limiteur de débit protège déjà login et token)
 - [ ] Webhook de modification d'un utilisateur

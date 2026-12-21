@@ -46,10 +46,10 @@ const AuthSpeApi = (() => {
     }
 
     return {
-        login(email, password, returnUrl) {
+        login(email, password, returnUrl, rememberMe = false) {
             return request("/api/auth/login", {
                 method: "POST",
-                body: JSON.stringify({ email, password, returnUrl: returnUrl || null }),
+                body: JSON.stringify({ email, password, returnUrl: returnUrl || null, rememberMe }),
                 skipLoginRedirect: true
             });
         },
