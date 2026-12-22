@@ -1,12 +1,11 @@
-using System.Data;
 using AuthSPE.Api.Models.Entities;
-using Microsoft.Data.SqlClient;
+using Npgsql;
 
 namespace AuthSPE.Api.Data.Repositories;
 
-public sealed class ApplicationRepository(ISqlConnectionFactory connectionFactory) : IApplicationRepository
+public sealed class ApplicationRepository(IDbConnectionFactory connectionFactory) : IApplicationRepository
 {
-    public async Task<Guid> CreateAsync(
+    public Task<Guid> CreateAsync(
         string name,
         string url,
         string clientId,
@@ -14,203 +13,96 @@ public sealed class ApplicationRepository(ISqlConnectionFactory connectionFactor
         string? webhookUrl,
         bool allowUserApi,
         IReadOnlyList<string> redirectUris,
-        CancellationToken cancellationToken)
-    {
-        var redirectUriTable = new DataTable();
-        redirectUriTable.Columns.Add("RedirectUri", typeof(string));
-        foreach (var uri in redirectUris)
-        {
-            redirectUriTable.Rows.Add(uri);
-        }
+        CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteScalarFunctionAsync<Guid>("sp_application_create", cancellationToken,
+            DbParam.Text("p_name", name, 200),
+            DbParam.Text("p_url", url, 500),
+            DbParam.Text("p_client_id", clientId, 100),
+            DbParam.Text("p_client_secret_hash", clientSecretHash, 500),
+            DbParam.Text("p_webhook_url", webhookUrl, 500),
+            DbParam.Boolean("p_allow_user_api", allowUserApi),
+            DbParam.TextArray("p_redirect_uris", redirectUris, 500));
 
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_Create";
+    public Task<ApplicationEntity?> GetByGuidAsync(Guid applicationGuid, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_application_get_by_guid", MapApplicationWithRedirectUris, cancellationToken,
+            DbParam.Uuid("p_application_guid", applicationGuid));
 
-        command.Parameters.Add(new SqlParameter("@Name", SqlDbType.NVarChar, 200) { Value = name });
-        command.Parameters.Add(new SqlParameter("@Url", SqlDbType.NVarChar, 500) { Value = url });
-        command.Parameters.Add(new SqlParameter("@ClientId", SqlDbType.NVarChar, 100) { Value = clientId });
-        command.Parameters.Add(new SqlParameter("@ClientSecretHash", SqlDbType.NVarChar, 500) { Value = clientSecretHash });
-        command.Parameters.Add(new SqlParameter("@WebhookUrl", SqlDbType.NVarChar, 500) { Value = (object?)webhookUrl ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@AllowUserApi", SqlDbType.Bit) { Value = allowUserApi });
-        command.Parameters.Add(new SqlParameter("@RedirectUris", SqlDbType.Structured)
-        {
-            TypeName = "dbo.udt_RedirectUriList",
-            Value = redirectUriTable
-        });
+    public Task<ApplicationEntity?> GetByClientIdAsync(string clientId, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_application_get_by_client_id", MapApplicationWithRedirectUris, cancellationToken,
+            DbParam.Text("p_client_id", clientId, 100));
 
-        var applicationGuidParameter = new SqlParameter("@ApplicationGuid", SqlDbType.UniqueIdentifier)
-        {
-            Direction = ParameterDirection.Output
-        };
-        command.Parameters.Add(applicationGuidParameter);
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-
-        return (Guid)applicationGuidParameter.Value!;
-    }
-
-    public async Task<ApplicationEntity?> GetByGuidAsync(Guid applicationGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_GetByGuid";
-        command.Parameters.Add(new SqlParameter("@ApplicationGuid", SqlDbType.UniqueIdentifier) { Value = applicationGuid });
-
-        return await ReadApplicationWithRedirectUrisAsync(command, cancellationToken);
-    }
-
-    public async Task<ApplicationEntity?> GetByClientIdAsync(string clientId, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_GetByClientId";
-        command.Parameters.Add(new SqlParameter("@ClientId", SqlDbType.NVarChar, 100) { Value = clientId });
-
-        return await ReadApplicationWithRedirectUrisAsync(command, cancellationToken);
-    }
-
-    /// <summary>Reads the two result sets of sp_Application_GetByGuid / sp_Application_GetByClientId.</summary>
-    private static async Task<ApplicationEntity?> ReadApplicationWithRedirectUrisAsync(SqlCommand command, CancellationToken cancellationToken)
-    {
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        var application = MapApplication(reader);
-
-        if (await reader.NextResultAsync(cancellationToken))
-        {
-            var redirectUriOrdinal = reader.GetOrdinal("RedirectUri");
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                application.RedirectUris.Add(reader.GetString(redirectUriOrdinal));
-            }
-        }
-
-        return application;
-    }
-
-    public async Task UpdateAsync(
+    public Task UpdateAsync(
         Guid applicationGuid,
         string name,
         string url,
         string? webhookUrl,
         bool isActive,
         bool allowUserApi,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_Update";
+        CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_application_update", cancellationToken,
+            DbParam.Uuid("p_application_guid", applicationGuid),
+            DbParam.Text("p_name", name, 200),
+            DbParam.Text("p_url", url, 500),
+            DbParam.Text("p_webhook_url", webhookUrl, 500),
+            DbParam.Boolean("p_is_active", isActive),
+            DbParam.Boolean("p_allow_user_api", allowUserApi));
 
-        command.Parameters.Add(new SqlParameter("@ApplicationGuid", SqlDbType.UniqueIdentifier) { Value = applicationGuid });
-        command.Parameters.Add(new SqlParameter("@Name", SqlDbType.NVarChar, 200) { Value = name });
-        command.Parameters.Add(new SqlParameter("@Url", SqlDbType.NVarChar, 500) { Value = url });
-        command.Parameters.Add(new SqlParameter("@WebhookUrl", SqlDbType.NVarChar, 500) { Value = (object?)webhookUrl ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@IsActive", SqlDbType.Bit) { Value = isActive });
-        command.Parameters.Add(new SqlParameter("@AllowUserApi", SqlDbType.Bit) { Value = allowUserApi });
+    public Task RegenerateSecretAsync(Guid applicationGuid, string newClientSecretHash, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_application_regenerate_secret", cancellationToken,
+            DbParam.Uuid("p_application_guid", applicationGuid),
+            DbParam.Text("p_new_client_secret_hash", newClientSecretHash, 500));
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
+    public Task<ApplicationSecretEntity?> GetSecretByClientIdAsync(string clientId, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_application_get_secret_hash_by_client_id",
+            reader => new ApplicationSecretEntity
+            {
+                ApplicationGuid = reader.Get<Guid>("application_guid"),
+                ClientId = reader.Get<string>("client_id"),
+                ClientSecretHash = reader.Get<string>("client_secret_hash"),
+                IsActive = reader.Get<bool>("is_active"),
+                AllowUserApi = reader.Get<bool>("allow_user_api")
+            },
+            cancellationToken,
+            DbParam.Text("p_client_id", clientId, 100));
 
-    public async Task RegenerateSecretAsync(Guid applicationGuid, string newClientSecretHash, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_RegenerateSecret";
-
-        command.Parameters.Add(new SqlParameter("@ApplicationGuid", SqlDbType.UniqueIdentifier) { Value = applicationGuid });
-        command.Parameters.Add(new SqlParameter("@NewClientSecretHash", SqlDbType.NVarChar, 500) { Value = newClientSecretHash });
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task<ApplicationSecretEntity?> GetSecretByClientIdAsync(string clientId, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_GetSecretHashByClientId";
-        command.Parameters.Add(new SqlParameter("@ClientId", SqlDbType.NVarChar, 100) { Value = clientId });
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        return new ApplicationSecretEntity
-        {
-            ApplicationGuid = reader.GetGuid(reader.GetOrdinal("ApplicationGuid")),
-            ClientId = reader.GetString(reader.GetOrdinal("ClientId")),
-            ClientSecretHash = reader.GetString(reader.GetOrdinal("ClientSecretHash")),
-            IsActive = reader.GetBoolean(reader.GetOrdinal("IsActive")),
-            AllowUserApi = reader.GetBoolean(reader.GetOrdinal("AllowUserApi"))
-        };
-    }
-
-    public async Task<IReadOnlyList<ApplicationEntity>> SearchAsync(
+    public Task<IReadOnlyList<ApplicationEntity>> SearchAsync(
         string? nameFilter,
         bool? isActive,
         int pageNumber,
         int pageSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        connectionFactory.QueryFunctionAsync("sp_application_search", MapApplication, cancellationToken,
+            DbParam.Text("p_name_filter", nameFilter, 200),
+            DbParam.Boolean("p_is_active", isActive),
+            DbParam.Integer("p_page_number", pageNumber),
+            DbParam.Integer("p_page_size", pageSize));
+
+    public Task DeleteAsync(Guid applicationGuid, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_application_delete", cancellationToken,
+            DbParam.Uuid("p_application_guid", applicationGuid));
+
+    private static ApplicationEntity MapApplicationWithRedirectUris(NpgsqlDataReader reader)
     {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_Search";
-
-        command.Parameters.Add(new SqlParameter("@NameFilter", SqlDbType.NVarChar, 200) { Value = (object?)nameFilter ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@IsActive", SqlDbType.Bit) { Value = (object?)isActive ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@PageNumber", SqlDbType.Int) { Value = pageNumber });
-        command.Parameters.Add(new SqlParameter("@PageSize", SqlDbType.Int) { Value = pageSize });
-
-        var results = new List<ApplicationEntity>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        var application = MapApplication(reader);
+        foreach (var redirectUri in reader.Get<string[]>("redirect_uris"))
         {
-            results.Add(MapApplication(reader));
+            application.RedirectUris.Add(redirectUri);
         }
 
-        return results;
+        return application;
     }
 
-    public async Task DeleteAsync(Guid applicationGuid, CancellationToken cancellationToken)
+    private static ApplicationEntity MapApplication(NpgsqlDataReader reader) => new()
     {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_Application_Delete";
-        command.Parameters.Add(new SqlParameter("@ApplicationGuid", SqlDbType.UniqueIdentifier) { Value = applicationGuid });
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    private static ApplicationEntity MapApplication(SqlDataReader reader)
-    {
-        return new ApplicationEntity
-        {
-            ApplicationId = reader.GetInt32(reader.GetOrdinal("ApplicationId")),
-            ApplicationGuid = reader.GetGuid(reader.GetOrdinal("ApplicationGuid")),
-            Name = reader.GetString(reader.GetOrdinal("Name")),
-            Url = reader.GetString(reader.GetOrdinal("Url")),
-            ClientId = reader.GetString(reader.GetOrdinal("ClientId")),
-            WebhookUrl = reader.IsDBNull(reader.GetOrdinal("WebhookUrl")) ? null : reader.GetString(reader.GetOrdinal("WebhookUrl")),
-            IsActive = reader.GetBoolean(reader.GetOrdinal("IsActive")),
-            AllowUserApi = reader.GetBoolean(reader.GetOrdinal("AllowUserApi")),
-            CreatedAtUtc = reader.GetDateTime(reader.GetOrdinal("CreatedAtUtc")),
-            ModifiedAtUtc = reader.IsDBNull(reader.GetOrdinal("ModifiedAtUtc")) ? null : reader.GetDateTime(reader.GetOrdinal("ModifiedAtUtc"))
-        };
-    }
+        ApplicationId = reader.Get<int>("application_id"),
+        ApplicationGuid = reader.Get<Guid>("application_guid"),
+        Name = reader.Get<string>("name"),
+        Url = reader.Get<string>("url"),
+        ClientId = reader.Get<string>("client_id"),
+        WebhookUrl = reader.Get<string?>("webhook_url"),
+        IsActive = reader.Get<bool>("is_active"),
+        AllowUserApi = reader.Get<bool>("allow_user_api"),
+        CreatedAtUtc = reader.Get<DateTime>("created_at_utc"),
+        ModifiedAtUtc = reader.Get<DateTime?>("modified_at_utc")
+    };
 }

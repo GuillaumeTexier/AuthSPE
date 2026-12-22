@@ -1,246 +1,145 @@
-using System.Data;
 using AuthSPE.Api.Models.Entities;
-using Microsoft.Data.SqlClient;
-using Microsoft.Data.SqlClient.Server;
+using Npgsql;
 
 namespace AuthSPE.Api.Data.Repositories;
 
-public sealed class MfaRepository(ISqlConnectionFactory connectionFactory) : IMfaRepository
+public sealed class MfaRepository(IDbConnectionFactory connectionFactory) : IMfaRepository
 {
-    public async Task<MfaStatusEntity?> GetStatusAsync(Guid userGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_UserMfa_GetStatus", UserGuid(userGuid));
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        return new MfaStatusEntity(
-            reader.GetBoolean(reader.GetOrdinal("TotpEnabled")),
-            reader.GetInt32(reader.GetOrdinal("WebAuthnCredentialCount")),
-            reader.GetInt32(reader.GetOrdinal("RecoveryCodesRemaining")));
-    }
+    public Task<MfaStatusEntity?> GetStatusAsync(Guid userGuid, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_user_mfa_get_status",
+            reader => new MfaStatusEntity(
+                reader.Get<bool>("totp_enabled"),
+                reader.Get<int>("webauthn_credential_count"),
+                reader.Get<int>("recovery_codes_remaining")),
+            cancellationToken,
+            UserGuid(userGuid));
 
     public Task ResetAsync(Guid userGuid, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_UserMfa_Reset", cancellationToken, UserGuid(userGuid));
+        connectionFactory.ExecuteFunctionAsync("sp_user_mfa_reset", cancellationToken, UserGuid(userGuid));
 
     public Task SetPendingTotpAsync(Guid userGuid, byte[] secretEncrypted, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_UserTotp_SetPending", cancellationToken,
+        connectionFactory.ExecuteFunctionAsync("sp_user_totp_set_pending", cancellationToken,
             UserGuid(userGuid),
-            new SqlParameter("@SecretEncrypted", SqlDbType.VarBinary, 200) { Value = secretEncrypted });
+            DbParam.Bytes("p_secret_encrypted", secretEncrypted));
 
-    public async Task<TotpSecretEntity?> GetTotpForAuthAsync(Guid userGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_UserTotp_GetForAuth", UserGuid(userGuid));
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        return new TotpSecretEntity(
-            (byte[])reader["SecretEncrypted"],
-            reader.GetBoolean(reader.GetOrdinal("IsConfirmed")),
-            reader.GetInt64(reader.GetOrdinal("LastUsedStep")));
-    }
+    public Task<TotpSecretEntity?> GetTotpForAuthAsync(Guid userGuid, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_user_totp_get_for_auth",
+            reader => new TotpSecretEntity(
+                reader.Get<byte[]>("secret_encrypted"),
+                reader.Get<bool>("is_confirmed"),
+                reader.Get<long>("last_used_step")),
+            cancellationToken,
+            UserGuid(userGuid));
 
     public Task<bool> ConfirmTotpAsync(Guid userGuid, long step, CancellationToken cancellationToken) =>
-        ExecuteFlagAsync("dbo.sp_UserTotp_Confirm", cancellationToken, UserGuid(userGuid), Step(step));
+        connectionFactory.ExecuteScalarFunctionAsync<bool>("sp_user_totp_confirm", cancellationToken,
+            UserGuid(userGuid), DbParam.BigInt("p_step", step));
 
     public Task<bool> UseTotpStepAsync(Guid userGuid, long step, CancellationToken cancellationToken) =>
-        ExecuteFlagAsync("dbo.sp_UserTotp_UseStep", cancellationToken, UserGuid(userGuid), Step(step));
+        connectionFactory.ExecuteScalarFunctionAsync<bool>("sp_user_totp_use_step", cancellationToken,
+            UserGuid(userGuid), DbParam.BigInt("p_step", step));
 
     public Task DeleteTotpAsync(Guid userGuid, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_UserTotp_Delete", cancellationToken, UserGuid(userGuid));
+        connectionFactory.ExecuteFunctionAsync("sp_user_totp_delete", cancellationToken, UserGuid(userGuid));
 
-    public async Task<Guid> CreateWebAuthnCredentialAsync(
+    public Task<Guid> CreateWebAuthnCredentialAsync(
         Guid userGuid,
         byte[] credentialId,
         byte[] publicKey,
         long signCount,
         Guid? aaGuid,
         string name,
-        CancellationToken cancellationToken)
-    {
-        var output = new SqlParameter("@CredentialGuid", SqlDbType.UniqueIdentifier) { Direction = ParameterDirection.Output };
-
-        await ExecuteAsync("dbo.sp_WebAuthnCredential_Create", cancellationToken,
+        CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteScalarFunctionAsync<Guid>("sp_webauthn_credential_create", cancellationToken,
             UserGuid(userGuid),
             CredentialId(credentialId),
-            new SqlParameter("@PublicKey", SqlDbType.VarBinary, -1) { Value = publicKey },
-            new SqlParameter("@SignCount", SqlDbType.BigInt) { Value = signCount },
-            new SqlParameter("@AaGuid", SqlDbType.UniqueIdentifier) { Value = aaGuid is { } g && g != Guid.Empty ? g : DBNull.Value },
-            new SqlParameter("@Name", SqlDbType.NVarChar, 100) { Value = name },
-            output);
+            DbParam.Bytes("p_public_key", publicKey),
+            DbParam.BigInt("p_sign_count", signCount),
+            DbParam.Uuid("p_aa_guid", aaGuid == Guid.Empty ? null : aaGuid),
+            DbParam.Text("p_name", name, 100));
 
-        return (Guid)output.Value;
-    }
+    public Task<IReadOnlyList<WebAuthnCredentialEntity>> ListWebAuthnCredentialsAsync(Guid userGuid, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFunctionAsync("sp_webauthn_credential_list_by_user",
+            reader => new WebAuthnCredentialEntity(
+                reader.Get<Guid>("credential_guid"),
+                reader.Get<byte[]>("credential_id"),
+                reader.Get<string>("name"),
+                reader.Get<DateTime>("created_at_utc"),
+                reader.Get<DateTime?>("last_used_at_utc")),
+            cancellationToken,
+            UserGuid(userGuid));
 
-    public async Task<IReadOnlyList<WebAuthnCredentialEntity>> ListWebAuthnCredentialsAsync(Guid userGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_WebAuthnCredential_ListByUser", UserGuid(userGuid));
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        var credentials = new List<WebAuthnCredentialEntity>();
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var lastUsedOrdinal = reader.GetOrdinal("LastUsedAtUtc");
-            credentials.Add(new WebAuthnCredentialEntity(
-                reader.GetGuid(reader.GetOrdinal("CredentialGuid")),
-                (byte[])reader["CredentialId"],
-                reader.GetString(reader.GetOrdinal("Name")),
-                reader.GetDateTime(reader.GetOrdinal("CreatedAtUtc")),
-                reader.IsDBNull(lastUsedOrdinal) ? null : reader.GetDateTime(lastUsedOrdinal)));
-        }
-
-        return credentials;
-    }
-
-    public async Task<WebAuthnCredentialKeyEntity?> GetWebAuthnCredentialAsync(byte[] credentialId, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_WebAuthnCredential_GetByCredentialId", CredentialId(credentialId));
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        return new WebAuthnCredentialKeyEntity(
-            reader.GetGuid(reader.GetOrdinal("UserGuid")),
-            reader.GetGuid(reader.GetOrdinal("CredentialGuid")),
-            (byte[])reader["PublicKey"],
-            reader.GetInt64(reader.GetOrdinal("SignCount")));
-    }
+    public Task<WebAuthnCredentialKeyEntity?> GetWebAuthnCredentialAsync(byte[] credentialId, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_webauthn_credential_get_by_credential_id",
+            reader => new WebAuthnCredentialKeyEntity(
+                reader.Get<Guid>("user_guid"),
+                reader.Get<Guid>("credential_guid"),
+                reader.Get<byte[]>("public_key"),
+                reader.Get<long>("sign_count")),
+            cancellationToken,
+            CredentialId(credentialId));
 
     public Task RecordWebAuthnUseAsync(byte[] credentialId, long signCount, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_WebAuthnCredential_RecordUse", cancellationToken,
+        connectionFactory.ExecuteFunctionAsync("sp_webauthn_credential_record_use", cancellationToken,
             CredentialId(credentialId),
-            new SqlParameter("@SignCount", SqlDbType.BigInt) { Value = signCount });
+            DbParam.BigInt("p_sign_count", signCount));
 
     public Task<bool> DeleteWebAuthnCredentialAsync(Guid userGuid, Guid credentialGuid, CancellationToken cancellationToken) =>
-        ExecuteFlagAsync("dbo.sp_WebAuthnCredential_Delete", cancellationToken,
+        connectionFactory.ExecuteScalarFunctionAsync<bool>("sp_webauthn_credential_delete", cancellationToken,
             UserGuid(userGuid),
-            new SqlParameter("@CredentialGuid", SqlDbType.UniqueIdentifier) { Value = credentialGuid });
+            DbParam.Uuid("p_credential_guid", credentialGuid));
 
-    public Task ReplaceRecoveryCodesAsync(Guid userGuid, IEnumerable<string> codeHashes, CancellationToken cancellationToken)
-    {
-        var metadata = new SqlMetaData("Hash", SqlDbType.Char, 64);
-        var rows = codeHashes.Select(hash =>
-        {
-            var record = new SqlDataRecord(metadata);
-            record.SetString(0, hash);
-            return record;
-        }).ToList();
-
-        // A table-valued parameter cannot be an empty list of records: null stands for "no rows".
-        return ExecuteAsync("dbo.sp_RecoveryCodes_Replace", cancellationToken,
+    public Task ReplaceRecoveryCodesAsync(Guid userGuid, IEnumerable<string> codeHashes, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_recovery_codes_replace", cancellationToken,
             UserGuid(userGuid),
-            new SqlParameter("@CodeHashes", SqlDbType.Structured)
-            {
-                TypeName = "dbo.udt_HashList",
-                Value = rows.Count > 0 ? rows : null
-            });
-    }
+            DbParam.TextArray("p_code_hashes", codeHashes, 64));
 
     public Task<bool> UseRecoveryCodeAsync(Guid userGuid, string codeHash, CancellationToken cancellationToken) =>
-        ExecuteFlagAsync("dbo.sp_RecoveryCode_Use", cancellationToken, UserGuid(userGuid), TokenHash(codeHash, "@CodeHash"));
+        connectionFactory.ExecuteScalarFunctionAsync<bool>("sp_recovery_code_use", cancellationToken,
+            UserGuid(userGuid),
+            DbParam.Text("p_code_hash", codeHash, 64));
 
     public Task CreateLoginChallengeAsync(string tokenHash, Guid userGuid, bool isPersistent, int lifetimeSeconds, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_MfaChallenge_CreateLogin", cancellationToken,
+        connectionFactory.ExecuteFunctionAsync("sp_mfa_challenge_create_login", cancellationToken,
             TokenHash(tokenHash),
             UserGuid(userGuid),
-            new SqlParameter("@IsPersistent", SqlDbType.Bit) { Value = isPersistent },
-            new SqlParameter("@LifetimeSeconds", SqlDbType.Int) { Value = lifetimeSeconds });
+            DbParam.Boolean("p_is_persistent", isPersistent),
+            DbParam.Integer("p_lifetime_seconds", lifetimeSeconds));
 
-    public async Task<MfaLoginChallengeEntity?> GetLoginChallengeAsync(string tokenHash, int maxAttempts, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_MfaChallenge_GetLogin",
+    public Task<MfaLoginChallengeEntity?> GetLoginChallengeAsync(string tokenHash, int maxAttempts, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_mfa_challenge_get_login",
+            reader => new MfaLoginChallengeEntity(
+                reader.Get<Guid>("user_guid"),
+                reader.Get<string>("email"),
+                reader.Get<bool>("is_persistent"),
+                reader.Get<string?>("options_json")),
+            cancellationToken,
             TokenHash(tokenHash),
-            new SqlParameter("@MaxAttempts", SqlDbType.Int) { Value = maxAttempts });
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        var optionsOrdinal = reader.GetOrdinal("OptionsJson");
-        return new MfaLoginChallengeEntity(
-            reader.GetGuid(reader.GetOrdinal("UserGuid")),
-            reader.GetString(reader.GetOrdinal("Email")),
-            reader.GetBoolean(reader.GetOrdinal("IsPersistent")),
-            reader.IsDBNull(optionsOrdinal) ? null : reader.GetString(optionsOrdinal));
-    }
+            DbParam.Integer("p_max_attempts", maxAttempts));
 
     public Task SetLoginChallengeOptionsAsync(string tokenHash, string optionsJson, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_MfaChallenge_SetOptions", cancellationToken, TokenHash(tokenHash), OptionsJson(optionsJson));
+        connectionFactory.ExecuteFunctionAsync("sp_mfa_challenge_set_options", cancellationToken,
+            TokenHash(tokenHash),
+            DbParam.Text("p_options_json", optionsJson));
 
     public Task RegisterLoginChallengeFailureAsync(string tokenHash, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_MfaChallenge_RegisterFailure", cancellationToken, TokenHash(tokenHash));
+        connectionFactory.ExecuteFunctionAsync("sp_mfa_challenge_register_failure", cancellationToken, TokenHash(tokenHash));
 
     public Task<bool> ConsumeLoginChallengeAsync(string tokenHash, CancellationToken cancellationToken) =>
-        ExecuteFlagAsync("dbo.sp_MfaChallenge_Consume", cancellationToken, TokenHash(tokenHash));
+        connectionFactory.ExecuteScalarFunctionAsync<bool>("sp_mfa_challenge_consume", cancellationToken, TokenHash(tokenHash));
 
     public Task SetRegistrationChallengeAsync(Guid userGuid, string optionsJson, int lifetimeSeconds, CancellationToken cancellationToken) =>
-        ExecuteAsync("dbo.sp_MfaChallenge_SetRegistration", cancellationToken,
+        connectionFactory.ExecuteFunctionAsync("sp_mfa_challenge_set_registration", cancellationToken,
             UserGuid(userGuid),
-            OptionsJson(optionsJson),
-            new SqlParameter("@LifetimeSeconds", SqlDbType.Int) { Value = lifetimeSeconds });
+            DbParam.Text("p_options_json", optionsJson),
+            DbParam.Integer("p_lifetime_seconds", lifetimeSeconds));
 
-    public async Task<string?> TakeRegistrationChallengeAsync(Guid userGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_MfaChallenge_TakeRegistration", UserGuid(userGuid));
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result as string;
-    }
+    public Task<string?> TakeRegistrationChallengeAsync(Guid userGuid, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteScalarFunctionAsync<string>("sp_mfa_challenge_take_registration", cancellationToken, UserGuid(userGuid));
 
-    private async Task ExecuteAsync(string procedure, CancellationToken cancellationToken, params SqlParameter[] parameters)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, procedure, parameters);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
+    private static NpgsqlParameter UserGuid(Guid userGuid) => DbParam.Uuid("p_user_guid", userGuid);
 
-    /// <summary>For procedures ending with "SELECT @@ROWCOUNT AS …": true when a row was affected.</summary>
-    private async Task<bool> ExecuteFlagAsync(string procedure, CancellationToken cancellationToken, params SqlParameter[] parameters)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, procedure, parameters);
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is int affected && affected > 0;
-    }
+    private static NpgsqlParameter CredentialId(byte[] credentialId) => DbParam.Bytes("p_credential_id", credentialId);
 
-    private static SqlCommand CreateCommand(SqlConnection connection, string procedure, params SqlParameter[] parameters)
-    {
-        var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = procedure;
-        command.Parameters.AddRange(parameters);
-        return command;
-    }
-
-    private static SqlParameter UserGuid(Guid userGuid) =>
-        new("@UserGuid", SqlDbType.UniqueIdentifier) { Value = userGuid };
-
-    private static SqlParameter Step(long step) =>
-        new("@Step", SqlDbType.BigInt) { Value = step };
-
-    private static SqlParameter CredentialId(byte[] credentialId) =>
-        new("@CredentialId", SqlDbType.VarBinary, 1023) { Value = credentialId };
-
-    private static SqlParameter TokenHash(string hash, string name = "@TokenHash") =>
-        new(name, SqlDbType.Char, 64) { Value = hash };
-
-    private static SqlParameter OptionsJson(string json) =>
-        new("@OptionsJson", SqlDbType.NVarChar, -1) { Value = json };
+    private static NpgsqlParameter TokenHash(string hash) => DbParam.Text("p_token_hash", hash, 64);
 }

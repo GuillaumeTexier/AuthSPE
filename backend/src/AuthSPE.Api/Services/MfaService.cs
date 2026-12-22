@@ -4,8 +4,8 @@ using AuthSPE.Api.Data.Repositories;
 using AuthSPE.Api.Models.Entities;
 using Fido2NetLib;
 using Fido2NetLib.Objects;
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using QRCoder;
 
 namespace AuthSPE.Api.Services;
@@ -43,7 +43,8 @@ public sealed class MfaService(
     public const string MethodWebAuthn = "webauthn";
     public const string MethodRecovery = "recovery";
 
-    private const int TotpAlreadyEnabledError = 50011;
+    /// <summary>SQLSTATE raised by sp_user_totp_set_pending.</summary>
+    private const string TotpAlreadyEnabledError = "AS011";
 
     private readonly MfaOptions _options = options.Value;
 
@@ -88,7 +89,7 @@ public sealed class MfaService(
         {
             await repository.SetPendingTotpAsync(userGuid, secretProtector.Protect(secret), cancellationToken);
         }
-        catch (SqlException e) when (e.Number == TotpAlreadyEnabledError)
+        catch (PostgresException e) when (e.SqlState == TotpAlreadyEnabledError)
         {
             throw new MfaException("L'application d'authentification est déjà activée. Désactivez-la d'abord pour en configurer une autre.");
         }

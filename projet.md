@@ -30,10 +30,10 @@ Proposition de MFA (TOTP et webauth)
 
 ## Stack technique 
 ### Base de données
-SQL Serveur 2025
-localhost,1434
-sa/Poitiers2026!
-La back n'a pas d'accès direct aux bases, mise en place d'une couche CRUD (vues, procédures stockées, fonctions)
+PostgreSQL 19
+localhost:5432
+Identifiants : fichier .env (jamais commité)
+La back n'a pas d'accès direct aux bases, mise en place d'une couche CRUD (vues, fonctions)
 ### Backend
 .net core 10
 sans ORM

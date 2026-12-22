@@ -1,22 +1,21 @@
-# AuthSPE: migrations + API (which also serves the frontend), against an existing SQL Server
-# (AUTHSPE_DB_SERVER, by default the host's sqlserver2025 container on port 1434).
+# AuthSPE: migrations + API (which also serves the frontend), against an existing PostgreSQL
+# (AUTHSPE_DB_HOST, by default the host's postgres container on port 5432). The database and its
+# account are created once beforehand (see database/README.md).
 # Values come from .env (copy .env.example to .env). Start: docker compose up -d --build
 name: authspe
 
 services:
-  # One-shot job: creates the database if needed and applies pending migrations (idempotent).
-  # The SQL Server image is only used for its sqlcmd client.
+  # One-shot job: applies pending migrations (idempotent). The PostgreSQL image is only used for its
+  # psql client.
   db-migrate:
-    image: mcr.microsoft.com/mssql/server:2025-latest
+    image: postgres:19
     entrypoint: ["bash", "/database/deploy-database.sh"]
     environment:
-      AUTHSPE_DB_SERVER: ${AUTHSPE_DB_SERVER:?Set AUTHSPE_DB_SERVER in .env}
-      AUTHSPE_DB_NAME: ${AUTHSPE_DB_NAME:-AuthSPE}
+      AUTHSPE_DB_HOST: ${AUTHSPE_DB_HOST:?Set AUTHSPE_DB_HOST in .env}
+      AUTHSPE_DB_PORT: ${AUTHSPE_DB_PORT:-5432}
+      AUTHSPE_DB_NAME: ${AUTHSPE_DB_NAME:-authspe}
       AUTHSPE_DB_USER: ${AUTHSPE_DB_USER:?Set AUTHSPE_DB_USER in .env}
       AUTHSPE_DB_PASSWORD: ${AUTHSPE_DB_PASSWORD:?Set AUTHSPE_DB_PASSWORD in .env}
-      AUTHSPE_DB_CREATE: "1"
-      AUTHSPE_SQLCMD: /opt/mssql-tools18/bin/sqlcmd
-      AUTHSPE_SQLCMD_OPTIONS: "-C"
     volumes:
       - ./database:/database:ro
     extra_hosts:
@@ -32,7 +31,7 @@ services:
         condition: service_completed_successfully
     environment:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
-      ConnectionStrings__AuthSPE: "Server=${AUTHSPE_DB_SERVER};Database=${AUTHSPE_DB_NAME:-AuthSPE};User Id=${AUTHSPE_DB_USER};Password=${AUTHSPE_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      ConnectionStrings__AuthSPE: "Host=${AUTHSPE_DB_HOST};Port=${AUTHSPE_DB_PORT:-5432};Database=${AUTHSPE_DB_NAME:-authspe};Username=${AUTHSPE_DB_USER};Password=${AUTHSPE_DB_PASSWORD}"
       Jwt__Issuer: ${AUTHSPE_ISSUER:?Set AUTHSPE_ISSUER in .env}
       Jwt__SigningKeyPath: /run/secrets/authspe/signing-key.pem
       Mfa__EncryptionKeyPath: /run/secrets/authspe/mfa-encryption.key

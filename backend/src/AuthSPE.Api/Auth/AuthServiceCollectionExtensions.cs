@@ -37,7 +37,7 @@ public static class AuthServiceCollectionExtensions
         services.AddScoped<ISessionRepository, SessionRepository>();
         services.AddScoped<SessionManager>();
 
-        // Session: opaque cookie checked against dbo.Sessions (SessionAuthenticationHandler).
+        // Session: opaque cookie checked against the sessions table (SessionAuthenticationHandler).
         // The two other schemes are JWTs signed by AuthSPE.
         services.AddAuthentication(AuthConstants.SessionScheme)
             .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(

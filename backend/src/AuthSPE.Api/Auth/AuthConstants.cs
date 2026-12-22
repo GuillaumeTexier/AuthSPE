@@ -2,7 +2,7 @@ namespace AuthSPE.Api.Auth;
 
 public static class AuthConstants
 {
-    /// <summary>AuthSPE's own SSO session: opaque token in an HttpOnly cookie, checked against dbo.Sessions.</summary>
+    /// <summary>AuthSPE's own SSO session: opaque token in an HttpOnly cookie, checked against the sessions table.</summary>
     public const string SessionScheme = "Session";
 
     /// <summary>Client application token (client_credentials) in the Authorization header.</summary>

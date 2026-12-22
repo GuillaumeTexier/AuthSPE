@@ -1,54 +1,38 @@
 #!/usr/bin/env bash
-# Applies pending migrations from ./migrations against SQL Server, in order, tracking what
-# has already run in dbo.SchemaVersion. Safe to re-run: already-applied scripts are skipped.
+# Applies pending migrations from ./migrations against PostgreSQL, in order, tracking what has
+# already run in schema_version. Safe to re-run: already-applied scripts are skipped. Each script
+# and its schema_version row are committed together: a failed script leaves nothing behind.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MIGRATIONS_DIR="$SCRIPT_DIR/migrations"
 
-: "${AUTHSPE_DB_SERVER:?Set AUTHSPE_DB_SERVER, e.g. localhost,1434}"
-: "${AUTHSPE_DB_NAME:?Set AUTHSPE_DB_NAME, e.g. AuthSPE}"
-: "${AUTHSPE_DB_USER:?Set AUTHSPE_DB_USER}"
-: "${AUTHSPE_DB_PASSWORD:?Set AUTHSPE_DB_PASSWORD}"
+export PGHOST="${AUTHSPE_DB_HOST:?Set AUTHSPE_DB_HOST, e.g. localhost}"
+export PGPORT="${AUTHSPE_DB_PORT:-5432}"
+export PGDATABASE="${AUTHSPE_DB_NAME:?Set AUTHSPE_DB_NAME, e.g. authspe}"
+export PGUSER="${AUTHSPE_DB_USER:?Set AUTHSPE_DB_USER}"
+export PGPASSWORD="${AUTHSPE_DB_PASSWORD:?Set AUTHSPE_DB_PASSWORD}"
+export PGCLIENTENCODING=UTF8
+# Hides "already exists, skipping" notices.
+export PGOPTIONS="-c client_min_messages=warning"
 
-# Optional:
-#   AUTHSPE_SQLCMD          sqlcmd executable (default: sqlcmd from PATH), e.g. /opt/mssql-tools18/bin/sqlcmd
-#   AUTHSPE_SQLCMD_OPTIONS  extra options, e.g. "-C" to trust a self-signed server certificate
-#                           (needed by sqlcmd 18, which encrypts by default)
-#   AUTHSPE_DB_CREATE=1     create the database first when it does not exist
-SQLCMD="${AUTHSPE_SQLCMD:-sqlcmd}"
-read -r -a SQLCMD_OPTIONS <<< "${AUTHSPE_SQLCMD_OPTIONS:-}"
-
-# -I: QUOTED_IDENTIFIER ON (sqlcmd defaults to OFF). Required by the filtered unique index on
-# Users.LicenceNumber, and captured at creation time by every procedure writing to that table.
-run_sqlcmd_on() {
-    local database="$1"
-    shift
-    "$SQLCMD" -S "$AUTHSPE_DB_SERVER" -d "$database" -U "$AUTHSPE_DB_USER" -P "$AUTHSPE_DB_PASSWORD" \
-        -b -I ${SQLCMD_OPTIONS[@]+"${SQLCMD_OPTIONS[@]}"} "$@"
+run_psql() {
+    psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 "$@"
 }
 
-run_sqlcmd() {
-    run_sqlcmd_on "$AUTHSPE_DB_NAME" "$@"
-}
-
-if [ "${AUTHSPE_DB_CREATE:-0}" = "1" ]; then
-    echo "Ensuring database $AUTHSPE_DB_NAME exists ..."
-    run_sqlcmd_on master -Q "IF DB_ID(N'$AUTHSPE_DB_NAME') IS NULL CREATE DATABASE [$AUTHSPE_DB_NAME];"
-fi
-
-# Scripts are passed to sqlcmd by bare file name from inside the migrations folder: on Windows
-# (Git Bash), sqlcmd.exe cannot open the POSIX-style absolute paths (/c/...) the shell produces.
+# Bare file names from inside the migrations folder: on Windows (Git Bash), psql.exe cannot open
+# the POSIX-style absolute paths (/c/...) the shell produces.
 cd "$MIGRATIONS_DIR"
 
-echo "Ensuring dbo.SchemaVersion exists ..."
-run_sqlcmd -i "V001__create_schemaversion_table.sql"
+echo "Ensuring schema_version exists ..."
+run_psql --file "V001__schema_version.sql"
 
-applied="$(run_sqlcmd -h -1 -W -Q "SET NOCOUNT ON; SELECT ScriptName FROM dbo.SchemaVersion;")"
+# tr: psql.exe ends its lines with CRLF on Windows.
+applied="$(run_psql --tuples-only --no-align --command "SELECT script_name FROM schema_version;" | tr -d '\r')"
 
 for script_name in V*.sql; do
 
-    if [ "$script_name" = "V001__create_schemaversion_table.sql" ]; then
+    if [ "$script_name" = "V001__schema_version.sql" ]; then
         continue
     fi
 
@@ -58,8 +42,8 @@ for script_name in V*.sql; do
     fi
 
     echo "Applying $script_name ..."
-    run_sqlcmd -i "$script_name"
-    run_sqlcmd -Q "SET NOCOUNT ON; INSERT INTO dbo.SchemaVersion (ScriptName) VALUES ('$script_name');"
+    run_psql --single-transaction --file "$script_name" \
+        --command "INSERT INTO schema_version (script_name) VALUES ('$script_name');"
 done
 
 echo "Database deployment complete."

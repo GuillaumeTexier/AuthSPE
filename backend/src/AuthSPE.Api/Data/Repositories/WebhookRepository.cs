@@ -1,109 +1,57 @@
-using System.Data;
 using AuthSPE.Api.Models.Entities;
-using Microsoft.Data.SqlClient;
 
 namespace AuthSPE.Api.Data.Repositories;
 
-public sealed class WebhookRepository(ISqlConnectionFactory connectionFactory) : IWebhookRepository
+public sealed class WebhookRepository(IDbConnectionFactory connectionFactory) : IWebhookRepository
 {
-    public async Task<IReadOnlyList<WebhookDispatchEntity>> ClaimDueAsync(int batchSize, int leaseSeconds, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_WebhookDelivery_ClaimDue",
-            new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize },
-            new SqlParameter("@LeaseSeconds", SqlDbType.Int) { Value = leaseSeconds });
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+    public Task<IReadOnlyList<WebhookDispatchEntity>> ClaimDueAsync(int batchSize, int leaseSeconds, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFunctionAsync("sp_webhook_delivery_claim_due",
+            reader => new WebhookDispatchEntity(
+                reader.Get<long>("webhook_delivery_id"),
+                reader.Get<Guid>("event_guid"),
+                reader.Get<string>("event_type"),
+                reader.Get<Guid?>("user_guid"),
+                reader.Get<int>("attempt_count"),
+                reader.Get<string>("client_id"),
+                reader.Get<string?>("webhook_url"),
+                reader.Get<bool>("application_is_active")),
+            cancellationToken,
+            DbParam.Integer("p_batch_size", batchSize),
+            DbParam.Integer("p_lease_seconds", leaseSeconds));
 
-        var deliveries = new List<WebhookDispatchEntity>();
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            deliveries.Add(new WebhookDispatchEntity(
-                reader.GetInt64(reader.GetOrdinal("WebhookDeliveryId")),
-                reader.GetGuid(reader.GetOrdinal("EventGuid")),
-                reader.GetString(reader.GetOrdinal("EventType")),
-                GetNullableGuid(reader, "UserGuid"),
-                reader.GetInt32(reader.GetOrdinal("AttemptCount")),
-                reader.GetString(reader.GetOrdinal("ClientId")),
-                GetNullableString(reader, "WebhookUrl"),
-                reader.GetBoolean(reader.GetOrdinal("ApplicationIsActive"))));
-        }
-
-        return deliveries;
-    }
-
-    public async Task RecordAttemptAsync(
+    public Task RecordAttemptAsync(
         long webhookDeliveryId,
         bool succeeded,
         int? statusCode,
         string? error,
         TimeSpan? retryAfter,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_WebhookDelivery_RecordAttempt",
-            new SqlParameter("@WebhookDeliveryId", SqlDbType.BigInt) { Value = webhookDeliveryId },
-            new SqlParameter("@Succeeded", SqlDbType.Bit) { Value = succeeded },
-            new SqlParameter("@StatusCode", SqlDbType.Int) { Value = (object?)statusCode ?? DBNull.Value },
-            new SqlParameter("@Error", SqlDbType.NVarChar, 400) { Value = error is null ? DBNull.Value : error.Length <= 400 ? error : error[..400] },
-            new SqlParameter("@RetryAfterSeconds", SqlDbType.Int) { Value = retryAfter is { } delay ? (int)delay.TotalSeconds : DBNull.Value });
+        CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_webhook_delivery_record_attempt", cancellationToken,
+            DbParam.BigInt("p_webhook_delivery_id", webhookDeliveryId),
+            DbParam.Boolean("p_succeeded", succeeded),
+            DbParam.Integer("p_status_code", statusCode),
+            DbParam.Text("p_error", error, 400),
+            DbParam.Integer("p_retry_after_seconds", retryAfter is { } delay ? (int)delay.TotalSeconds : null));
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
+    public Task<bool> EnqueueTestAsync(Guid applicationGuid, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteScalarFunctionAsync<bool>("sp_webhook_delivery_enqueue_test", cancellationToken,
+            DbParam.Uuid("p_application_guid", applicationGuid));
 
-    public async Task<bool> EnqueueTestAsync(Guid applicationGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_WebhookDelivery_EnqueueTest",
-            new SqlParameter("@ApplicationGuid", SqlDbType.UniqueIdentifier) { Value = applicationGuid });
-
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
-    }
-
-    public async Task<IReadOnlyList<WebhookDeliveryEntity>> ListByApplicationAsync(Guid applicationGuid, int top, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, "dbo.sp_WebhookDelivery_ListByApplication",
-            new SqlParameter("@ApplicationGuid", SqlDbType.UniqueIdentifier) { Value = applicationGuid },
-            new SqlParameter("@Top", SqlDbType.Int) { Value = top });
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        var deliveries = new List<WebhookDeliveryEntity>();
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            deliveries.Add(new WebhookDeliveryEntity(
-                reader.GetGuid(reader.GetOrdinal("EventGuid")),
-                reader.GetString(reader.GetOrdinal("EventType")),
-                GetNullableGuid(reader, "UserGuid"),
-                DateTime.SpecifyKind(reader.GetDateTime(reader.GetOrdinal("CreatedAtUtc")), DateTimeKind.Utc),
-                reader.GetInt32(reader.GetOrdinal("AttemptCount")),
-                GetNullableDateTime(reader, "NextAttemptAtUtc"),
-                GetNullableDateTime(reader, "LastAttemptAtUtc"),
-                reader.IsDBNull(reader.GetOrdinal("LastStatusCode")) ? null : reader.GetInt32(reader.GetOrdinal("LastStatusCode")),
-                GetNullableString(reader, "LastError"),
-                GetNullableDateTime(reader, "DeliveredAtUtc"),
-                GetNullableDateTime(reader, "AbandonedAtUtc")));
-        }
-
-        return deliveries;
-    }
-
-    private static SqlCommand CreateCommand(SqlConnection connection, string procedure, params SqlParameter[] parameters)
-    {
-        var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = procedure;
-        command.Parameters.AddRange(parameters);
-        return command;
-    }
-
-    private static Guid? GetNullableGuid(SqlDataReader reader, string column) =>
-        reader.IsDBNull(reader.GetOrdinal(column)) ? null : reader.GetGuid(reader.GetOrdinal(column));
-
-    private static string? GetNullableString(SqlDataReader reader, string column) =>
-        reader.IsDBNull(reader.GetOrdinal(column)) ? null : reader.GetString(reader.GetOrdinal(column));
-
-    private static DateTime? GetNullableDateTime(SqlDataReader reader, string column) =>
-        reader.IsDBNull(reader.GetOrdinal(column))
-            ? null
-            : DateTime.SpecifyKind(reader.GetDateTime(reader.GetOrdinal(column)), DateTimeKind.Utc);
+    public Task<IReadOnlyList<WebhookDeliveryEntity>> ListByApplicationAsync(Guid applicationGuid, int top, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFunctionAsync("sp_webhook_delivery_list_by_application",
+            reader => new WebhookDeliveryEntity(
+                reader.Get<Guid>("event_guid"),
+                reader.Get<string>("event_type"),
+                reader.Get<Guid?>("user_guid"),
+                reader.Get<DateTime>("created_at_utc"),
+                reader.Get<int>("attempt_count"),
+                reader.Get<DateTime?>("next_attempt_at_utc"),
+                reader.Get<DateTime?>("last_attempt_at_utc"),
+                reader.Get<int?>("last_status_code"),
+                reader.Get<string?>("last_error"),
+                reader.Get<DateTime?>("delivered_at_utc"),
+                reader.Get<DateTime?>("abandoned_at_utc")),
+            cancellationToken,
+            DbParam.Uuid("p_application_guid", applicationGuid),
+            DbParam.Integer("p_top", top));
 }

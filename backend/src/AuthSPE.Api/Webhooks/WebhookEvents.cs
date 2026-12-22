@@ -1,7 +1,7 @@
 namespace AuthSPE.Api.Webhooks;
 
 /// <summary>
-/// Event types, as stored in dbo.WebhookDeliveries, and the URIs that identify them in the "events"
+/// Event types, as stored in the webhook_deliveries table, and the URIs that identify them in the "events"
 /// claim of the signed notification (Security Event Token, RFC 8417).
 /// </summary>
 public static class WebhookEvents

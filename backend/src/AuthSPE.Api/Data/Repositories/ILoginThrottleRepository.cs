@@ -1,6 +1,6 @@
 namespace AuthSPE.Api.Data.Repositories;
 
-/// <summary>Per-account failure counting (dbo.LoginThrottle). Keys are SHA-256 hashes, never emails.</summary>
+/// <summary>Per-account failure counting (login_throttle table). Keys are SHA-256 hashes, never emails.</summary>
 public interface ILoginThrottleRepository
 {
     /// <summary>Seconds left on the lock, 0 when not locked.</summary>

@@ -1,18 +1,34 @@
 # Base de données AuthSPE
 
 ## Prérequis
-- SQL Server 2025 accessible (en dev local : `localhost,1434`)
-- Une base de données vide déjà créée, ex. `CREATE DATABASE AuthSPE;`
-- L'utilitaire `sqlcmd` installé et disponible dans le `PATH`
-- Bash (Git Bash sous Windows, natif sous Linux/macOS)
+- PostgreSQL 19 accessible (en dev local : conteneur `postgres`, `localhost:5432`)
+- Le client `psql` dans le `PATH` et Bash, ou Docker (voir plus bas)
 
-## Identifiants
-Les identifiants de connexion **ne sont jamais committés**. Ils sont passés au script de déploiement via des variables d'environnement, définies localement (jamais dans un fichier suivi par git) :
+## Créer la base et son compte (une seule fois)
+
+Depuis un compte administrateur du serveur. Le compte `authspe` n'est pas superutilisateur : il ne possède que sa base. Le tri suit l'ordre alphabétique français.
 
 ```bash
-export AUTHSPE_DB_SERVER="localhost,1434"
-export AUTHSPE_DB_NAME="AuthSPE"
-export AUTHSPE_DB_USER="..."
+docker exec -it postgres psql -U root -d postgres
+```
+
+```sql
+CREATE ROLE authspe LOGIN;
+\password authspe
+CREATE DATABASE authspe OWNER authspe TEMPLATE template0 ENCODING 'UTF8'
+    LOCALE_PROVIDER icu ICU_LOCALE 'fr-FR' LOCALE 'C.UTF-8';
+```
+
+Mot de passe : éviter `;`, `=` et `$` (chaîne de connexion, docker compose).
+
+## Identifiants
+Les identifiants de connexion **ne sont jamais committés**. Ils sont passés au script de déploiement par des variables d'environnement :
+
+```bash
+export AUTHSPE_DB_HOST="localhost"
+export AUTHSPE_DB_PORT="5432"
+export AUTHSPE_DB_NAME="authspe"
+export AUTHSPE_DB_USER="authspe"
 export AUTHSPE_DB_PASSWORD="..."
 ```
 
@@ -22,17 +38,35 @@ export AUTHSPE_DB_PASSWORD="..."
 ./database/deploy-database.sh
 ```
 
-Le script exécute dans l'ordre chaque script de `migrations/` non encore appliqué (suivi via la table `dbo.SchemaVersion`) et s'arrête à la première erreur. Il peut être relancé sans risque : les scripts déjà appliqués sont ignorés.
+Sans `psql` sur le poste, `docker compose run --rm db-migrate` fait la même chose avec les valeurs de `.env`.
+
+Le script exécute dans l'ordre chaque script de `migrations/` non encore appliqué (suivi par la table `schema_version`) et s'arrête à la première erreur. Chaque script est appliqué en entier ou pas du tout. Le déploiement peut être relancé sans risque : les scripts déjà appliqués sont ignorés.
 
 ## Ajouter une migration
-Créer un nouveau fichier `migrations/VNNN__description.sql` (numéro suivant, deux underscores). L'écrire pour n'être exécuté qu'une seule fois (le script ne le rejoue pas une fois tracé dans `SchemaVersion`). Ne jamais modifier un script déjà appliqué en production — créer un nouveau script correctif à la place.
+Créer un nouveau fichier `migrations/VNNN__description.sql` (numéro suivant, deux underscores), sans `BEGIN` ni `COMMIT` : le script de déploiement ouvre la transaction. Ne jamais modifier un script déjà appliqué, mais créer un nouveau script correctif.
+
+- `CREATE OR REPLACE VIEW` ne peut qu'ajouter des colonnes à la fin.
+- `CREATE OR REPLACE FUNCTION` ne peut changer ni le type de retour ni les noms des paramètres : faire d'abord un `DROP FUNCTION`.
 
 ## Migrations existantes
-- `V001`–`V008` (Phase 1) : suivi des versions, tables Applications / ApplicationRedirectUris / Users, vues et procédures CRUD.
-- `V009` (Phase 2) : `Users.IsAdmin` et `sp_User_SetAdmin`.
-- `V010` (Phase 2) : `Applications.AllowUserApi` (droit d'utiliser l'API utilisateurs en `client_credentials`) et `sp_Application_GetByClientId`.
-- `V011` (Phase 2) : table `AuthorizationCodes` (codes OAuth hachés, à usage unique) et ses procédures.
-- `V012` (Phase 3) : table `Sessions` (sessions SSO, jeton de cookie haché, expiration glissante, révocation) et ses procédures.
-- `V013` (Phase 4) : MFA — tables `UserTotp` (secret chiffré, anti-rejeu), `UserWebAuthnCredentials`, `UserRecoveryCodes`, `MfaChallenges` (connexions en attente, enregistrements WebAuthn), colonne `MfaEnabled` de `vw_Users` et procédures.
-- `V014` (Phase 5) : table `LoginThrottle` (blocage temporaire par identifiant de connexion, clé = SHA-256 de l'email) et ses procédures ; `sp_MfaChallenge_GetLogin` renvoie aussi l'email.
-- `V015` : webhook de modification d'un utilisateur — table `WebhookDeliveries` (file d'envoi, reprises, historique), `sp_User_Create/Update/Delete` y ajoutent une notification par application dans leur transaction, procédures du dispatcher et de l'historique.
+- `V001` : suivi des versions (`schema_version`).
+- `V002` : toutes les tables, contraintes et index.
+- `V003` : vues, qui n'exposent jamais les hachés.
+- `V004` : fonctions des applications.
+- `V005` : file d'envoi des webhooks.
+- `V006` : fonctions des utilisateurs, qui ajoutent les notifications dans leur transaction.
+- `V007` : codes d'autorisation OAuth et sessions SSO.
+- `V008` : MFA (TOTP, clés WebAuthn, codes de secours, connexions en attente).
+- `V009` : blocage temporaire par identifiant de connexion.
+
+L'historique SQL Server (`V001` à `V015`) reste dans git, avant le passage à PostgreSQL.
+
+## Reprendre les données de SQL Server (une seule fois)
+
+`import-from-sqlserver/` copie l'ancienne base vers une base PostgreSQL migrée et vide. SQL Server est seulement lu ; tout est écrit en une transaction. Arrêter l'API avant. Les identifiants, GUID, mots de passe hachés et secrets hachés sont conservés. Les sessions et les codes en attente ne sont pas repris : chacun se reconnecte. Garder le même `secrets/mfa-encryption.key`, sans quoi les secrets TOTP sont illisibles.
+
+```bash
+export AUTHSPE_SOURCE_CONNECTION="Server=localhost,1434;Database=AuthSPE;User Id=...;Password=...;Encrypt=True;TrustServerCertificate=True"
+export AUTHSPE_TARGET_CONNECTION="Host=localhost;Database=authspe;Username=authspe;Password=..."
+dotnet run --project database/import-from-sqlserver
+```

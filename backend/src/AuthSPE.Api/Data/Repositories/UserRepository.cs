@@ -1,189 +1,102 @@
-using System.Data;
 using AuthSPE.Api.Models.Entities;
-using Microsoft.Data.SqlClient;
+using Npgsql;
 
 namespace AuthSPE.Api.Data.Repositories;
 
-public sealed class UserRepository(ISqlConnectionFactory connectionFactory) : IUserRepository
+public sealed class UserRepository(IDbConnectionFactory connectionFactory) : IUserRepository
 {
-    public async Task<Guid> CreateAsync(
+    public Task<Guid> CreateAsync(
         string firstName,
         string lastName,
         string? licenceNumber,
         string email,
         string passwordHash,
         string passwordAlgorithm,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_Create";
+        CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteScalarFunctionAsync<Guid>("sp_user_create", cancellationToken,
+            DbParam.Text("p_first_name", firstName, 100),
+            DbParam.Text("p_last_name", lastName, 100),
+            DbParam.Text("p_licence_number", licenceNumber, 50),
+            DbParam.Text("p_email", email, 256),
+            DbParam.Text("p_password_hash", passwordHash, 500),
+            DbParam.Text("p_password_algorithm", passwordAlgorithm, 50));
 
-        command.Parameters.Add(new SqlParameter("@FirstName", SqlDbType.NVarChar, 100) { Value = firstName });
-        command.Parameters.Add(new SqlParameter("@LastName", SqlDbType.NVarChar, 100) { Value = lastName });
-        command.Parameters.Add(new SqlParameter("@LicenceNumber", SqlDbType.NVarChar, 50) { Value = (object?)licenceNumber ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@Email", SqlDbType.NVarChar, 256) { Value = email });
-        command.Parameters.Add(new SqlParameter("@PasswordHash", SqlDbType.NVarChar, 500) { Value = passwordHash });
-        command.Parameters.Add(new SqlParameter("@PasswordAlgorithm", SqlDbType.NVarChar, 50) { Value = passwordAlgorithm });
+    public Task<UserEntity?> GetByGuidAsync(Guid userGuid, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_user_get_by_guid", MapUser, cancellationToken,
+            DbParam.Uuid("p_user_guid", userGuid));
 
-        var userGuidParameter = new SqlParameter("@UserGuid", SqlDbType.UniqueIdentifier)
-        {
-            Direction = ParameterDirection.Output
-        };
-        command.Parameters.Add(userGuidParameter);
+    public Task<UserAuthEntity?> GetByEmailForAuthAsync(string email, CancellationToken cancellationToken) =>
+        connectionFactory.QueryFirstFunctionAsync("sp_user_get_by_email_for_auth",
+            reader => new UserAuthEntity
+            {
+                UserId = reader.Get<int>("user_id"),
+                UserGuid = reader.Get<Guid>("user_guid"),
+                FirstName = reader.Get<string>("first_name"),
+                LastName = reader.Get<string>("last_name"),
+                Email = reader.Get<string>("email"),
+                PasswordHash = reader.Get<string>("password_hash"),
+                PasswordAlgorithm = reader.Get<string>("password_algorithm"),
+                IsActive = reader.Get<bool>("is_active"),
+                IsAdmin = reader.Get<bool>("is_admin")
+            },
+            cancellationToken,
+            DbParam.Text("p_email", email, 256));
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
-
-        return (Guid)userGuidParameter.Value!;
-    }
-
-    public async Task<UserEntity?> GetByGuidAsync(Guid userGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_GetByGuid";
-        command.Parameters.Add(new SqlParameter("@UserGuid", SqlDbType.UniqueIdentifier) { Value = userGuid });
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        return await reader.ReadAsync(cancellationToken) ? MapUser(reader) : null;
-    }
-
-    public async Task<UserAuthEntity?> GetByEmailForAuthAsync(string email, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_GetByEmailForAuth";
-        command.Parameters.Add(new SqlParameter("@Email", SqlDbType.NVarChar, 256) { Value = email });
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            return null;
-        }
-
-        return new UserAuthEntity
-        {
-            UserId = reader.GetInt32(reader.GetOrdinal("UserId")),
-            UserGuid = reader.GetGuid(reader.GetOrdinal("UserGuid")),
-            FirstName = reader.GetString(reader.GetOrdinal("FirstName")),
-            LastName = reader.GetString(reader.GetOrdinal("LastName")),
-            Email = reader.GetString(reader.GetOrdinal("Email")),
-            PasswordHash = reader.GetString(reader.GetOrdinal("PasswordHash")),
-            PasswordAlgorithm = reader.GetString(reader.GetOrdinal("PasswordAlgorithm")),
-            IsActive = reader.GetBoolean(reader.GetOrdinal("IsActive")),
-            IsAdmin = reader.GetBoolean(reader.GetOrdinal("IsAdmin"))
-        };
-    }
-
-    public async Task UpdateAsync(
+    public Task UpdateAsync(
         Guid userGuid,
         string firstName,
         string lastName,
         string? licenceNumber,
         string email,
         bool isActive,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_Update";
+        CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_user_update", cancellationToken,
+            DbParam.Uuid("p_user_guid", userGuid),
+            DbParam.Text("p_first_name", firstName, 100),
+            DbParam.Text("p_last_name", lastName, 100),
+            DbParam.Text("p_licence_number", licenceNumber, 50),
+            DbParam.Text("p_email", email, 256),
+            DbParam.Boolean("p_is_active", isActive));
 
-        command.Parameters.Add(new SqlParameter("@UserGuid", SqlDbType.UniqueIdentifier) { Value = userGuid });
-        command.Parameters.Add(new SqlParameter("@FirstName", SqlDbType.NVarChar, 100) { Value = firstName });
-        command.Parameters.Add(new SqlParameter("@LastName", SqlDbType.NVarChar, 100) { Value = lastName });
-        command.Parameters.Add(new SqlParameter("@LicenceNumber", SqlDbType.NVarChar, 50) { Value = (object?)licenceNumber ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@Email", SqlDbType.NVarChar, 256) { Value = email });
-        command.Parameters.Add(new SqlParameter("@IsActive", SqlDbType.Bit) { Value = isActive });
+    public Task UpdatePasswordAsync(Guid userGuid, string passwordHash, string passwordAlgorithm, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_user_update_password", cancellationToken,
+            DbParam.Uuid("p_user_guid", userGuid),
+            DbParam.Text("p_password_hash", passwordHash, 500),
+            DbParam.Text("p_password_algorithm", passwordAlgorithm, 50));
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
+    public Task SetAdminAsync(Guid userGuid, bool isAdmin, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_user_set_admin", cancellationToken,
+            DbParam.Uuid("p_user_guid", userGuid),
+            DbParam.Boolean("p_is_admin", isAdmin));
 
-    public async Task UpdatePasswordAsync(Guid userGuid, string passwordHash, string passwordAlgorithm, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_UpdatePassword";
-
-        command.Parameters.Add(new SqlParameter("@UserGuid", SqlDbType.UniqueIdentifier) { Value = userGuid });
-        command.Parameters.Add(new SqlParameter("@PasswordHash", SqlDbType.NVarChar, 500) { Value = passwordHash });
-        command.Parameters.Add(new SqlParameter("@PasswordAlgorithm", SqlDbType.NVarChar, 50) { Value = passwordAlgorithm });
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task SetAdminAsync(Guid userGuid, bool isAdmin, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_SetAdmin";
-
-        command.Parameters.Add(new SqlParameter("@UserGuid", SqlDbType.UniqueIdentifier) { Value = userGuid });
-        command.Parameters.Add(new SqlParameter("@IsAdmin", SqlDbType.Bit) { Value = isAdmin });
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<UserEntity>> SearchAsync(
+    public Task<IReadOnlyList<UserEntity>> SearchAsync(
         string? searchText,
         bool? isActive,
         int pageNumber,
         int pageSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        connectionFactory.QueryFunctionAsync("sp_user_search", MapUser, cancellationToken,
+            DbParam.Text("p_search_text", searchText, 200),
+            DbParam.Boolean("p_is_active", isActive),
+            DbParam.Integer("p_page_number", pageNumber),
+            DbParam.Integer("p_page_size", pageSize));
+
+    public Task DeleteAsync(Guid userGuid, CancellationToken cancellationToken) =>
+        connectionFactory.ExecuteFunctionAsync("sp_user_delete", cancellationToken,
+            DbParam.Uuid("p_user_guid", userGuid));
+
+    private static UserEntity MapUser(NpgsqlDataReader reader) => new()
     {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_Search";
-
-        command.Parameters.Add(new SqlParameter("@SearchText", SqlDbType.NVarChar, 200) { Value = (object?)searchText ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@IsActive", SqlDbType.Bit) { Value = (object?)isActive ?? DBNull.Value });
-        command.Parameters.Add(new SqlParameter("@PageNumber", SqlDbType.Int) { Value = pageNumber });
-        command.Parameters.Add(new SqlParameter("@PageSize", SqlDbType.Int) { Value = pageSize });
-
-        var results = new List<UserEntity>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            results.Add(MapUser(reader));
-        }
-
-        return results;
-    }
-
-    public async Task DeleteAsync(Guid userGuid, CancellationToken cancellationToken)
-    {
-        await using var connection = await connectionFactory.CreateOpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = CommandType.StoredProcedure;
-        command.CommandText = "dbo.sp_User_Delete";
-        command.Parameters.Add(new SqlParameter("@UserGuid", SqlDbType.UniqueIdentifier) { Value = userGuid });
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    private static UserEntity MapUser(SqlDataReader reader)
-    {
-        return new UserEntity
-        {
-            UserId = reader.GetInt32(reader.GetOrdinal("UserId")),
-            UserGuid = reader.GetGuid(reader.GetOrdinal("UserGuid")),
-            FirstName = reader.GetString(reader.GetOrdinal("FirstName")),
-            LastName = reader.GetString(reader.GetOrdinal("LastName")),
-            LicenceNumber = reader.IsDBNull(reader.GetOrdinal("LicenceNumber")) ? null : reader.GetString(reader.GetOrdinal("LicenceNumber")),
-            Email = reader.GetString(reader.GetOrdinal("Email")),
-            IsActive = reader.GetBoolean(reader.GetOrdinal("IsActive")),
-            IsAdmin = reader.GetBoolean(reader.GetOrdinal("IsAdmin")),
-            MfaEnabled = reader.GetBoolean(reader.GetOrdinal("MfaEnabled")),
-            CreatedAtUtc = reader.GetDateTime(reader.GetOrdinal("CreatedAtUtc")),
-            ModifiedAtUtc = reader.IsDBNull(reader.GetOrdinal("ModifiedAtUtc")) ? null : reader.GetDateTime(reader.GetOrdinal("ModifiedAtUtc"))
-        };
-    }
+        UserId = reader.Get<int>("user_id"),
+        UserGuid = reader.Get<Guid>("user_guid"),
+        FirstName = reader.Get<string>("first_name"),
+        LastName = reader.Get<string>("last_name"),
+        LicenceNumber = reader.Get<string?>("licence_number"),
+        Email = reader.Get<string>("email"),
+        IsActive = reader.Get<bool>("is_active"),
+        IsAdmin = reader.Get<bool>("is_admin"),
+        MfaEnabled = reader.Get<bool>("mfa_enabled"),
+        CreatedAtUtc = reader.Get<DateTime>("created_at_utc"),
+        ModifiedAtUtc = reader.Get<DateTime?>("modified_at_utc")
+    };
 }

@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace AuthSPE.Api.Webhooks;
 
 /// <summary>
-/// Sends the queued user-modification notifications (dbo.WebhookDeliveries): signed JWT POSTed to
+/// Sends the queued user-modification notifications (webhook_deliveries table): signed JWT POSTed to
 /// the application's webhook URL (push delivery in the manner of RFC 8935). Any 2xx answer counts
 /// as delivered; otherwise the notification is retried after the configured delays, then abandoned.
 /// Several instances may run: each notification is leased by the instance that sends it.

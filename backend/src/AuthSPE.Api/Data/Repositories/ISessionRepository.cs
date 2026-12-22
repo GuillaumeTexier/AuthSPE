@@ -1,11 +1,11 @@
 namespace AuthSPE.Api.Data.Repositories;
 
-/// <summary>User of a valid session, as returned by sp_Session_Validate.</summary>
+/// <summary>User of a valid session, as returned by sp_session_validate.</summary>
 public sealed record SessionUser(Guid UserGuid, bool IsAdmin);
 
 public interface ISessionRepository
 {
-    /// <summary>Stores the hash of a new session token; SQL Server computes its expiries.</summary>
+    /// <summary>Stores the hash of a new session token; PostgreSQL computes its expiries.</summary>
     Task CreateAsync(
         string tokenHash,
         Guid userGuid,

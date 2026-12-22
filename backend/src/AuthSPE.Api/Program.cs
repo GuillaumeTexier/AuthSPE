@@ -17,7 +17,7 @@ var builder = WebApplication.CreateBuilder(isCreateAdmin ? [] : args);
 builder.Services.AddControllers();
 builder.Services.AddAuthSpeOpenApi();
 
-builder.Services.AddSingleton<ISqlConnectionFactory, SqlServerConnectionFactory>();
+builder.Services.AddSingleton<IDbConnectionFactory, NpgsqlConnectionFactory>();
 builder.Services.AddScoped<IApplicationRepository, ApplicationRepository>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IApplicationService, ApplicationService>();

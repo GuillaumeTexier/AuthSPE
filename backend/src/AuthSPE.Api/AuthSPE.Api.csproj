@@ -11,14 +11,13 @@
     <PackageReference Include="Fido2" Version="4.3.3" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.0" />
-    <!-- Transitive dependencies (SqlClient, IdentityModel) pinned to patched versions: the versions
-         they pull by default carry known vulnerabilities (NU1902/NU1903). Remove the pins once the
-         parent packages depend on fixed versions. -->
+    <!-- Transitive dependency (IdentityModel) pinned to a patched version: the version it pulls by
+         default carries a known vulnerability (NU1903). Remove the pin once the parent package
+         depends on a fixed version. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Npgsql" Version="10.0.4" />
     <PackageReference Include="QRCoder" Version="1.10.0" />
     <PackageReference Include="Scalar.AspNetCore" Version="3.6.0" />
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
 
   <!-- Publish-time only: copies the repo's /frontend folder into wwwroot so the published

@@ -1,6 +1,6 @@
 namespace AuthSPE.Api.Models.Entities;
 
-/// <summary>Second factors a user can use, from sp_UserMfa_GetStatus.</summary>
+/// <summary>Second factors a user can use, from sp_user_mfa_get_status.</summary>
 public sealed record MfaStatusEntity(bool TotpEnabled, int WebAuthnCredentialCount, int RecoveryCodesRemaining)
 {
     public bool IsEnabled => TotpEnabled || WebAuthnCredentialCount > 0;

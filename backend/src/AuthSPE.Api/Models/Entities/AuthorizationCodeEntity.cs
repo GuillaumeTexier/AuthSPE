@@ -1,6 +1,6 @@
 namespace AuthSPE.Api.Models.Entities;
 
-/// <summary>A consumed authorization code, as returned by sp_AuthorizationCode_Consume.</summary>
+/// <summary>A consumed authorization code, as returned by sp_authorization_code_consume.</summary>
 public sealed class AuthorizationCodeEntity
 {
     public string ClientId { get; set; } = string.Empty;

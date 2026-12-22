@@ -2,7 +2,7 @@ namespace AuthSPE.Api.Auth.Mfa;
 
 /// <summary>
 /// Pending login between the password and the second factor: an opaque token in a short-lived
-/// HttpOnly cookie, whose hash is stored in dbo.MfaChallenges. It grants nothing by itself.
+/// HttpOnly cookie, whose hash is stored in the mfa_challenges table. It grants nothing by itself.
 /// Strict: only ever sent by AuthSPE's own login page (same-site fetch).
 /// </summary>
 public static class MfaLoginCookie

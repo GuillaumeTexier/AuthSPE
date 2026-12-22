@@ -5,7 +5,7 @@ namespace AuthSPE.Api.Auth;
 
 /// <summary>
 /// Opens and closes AuthSPE's SSO session: a random token in the HttpOnly session cookie, whose
-/// hash is stored in dbo.Sessions. Read back on each request by <see cref="SessionAuthenticationHandler"/>.
+/// hash is stored in the sessions table. Read back on each request by <see cref="SessionAuthenticationHandler"/>.
 /// </summary>
 public sealed class SessionManager(ISessionRepository sessions, IOptions<SessionOptions> options, TimeProvider timeProvider)
 {

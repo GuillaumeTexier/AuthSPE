@@ -4,7 +4,7 @@ namespace AuthSPE.Api.Data.Repositories;
 
 public interface IAuthorizationCodeRepository
 {
-    /// <summary>Stores the hash of a new code; SQL Server computes its expiry from <paramref name="lifetimeSeconds"/>.</summary>
+    /// <summary>Stores the hash of a new code; PostgreSQL computes its expiry from <paramref name="lifetimeSeconds"/>.</summary>
     Task CreateAsync(
         string codeHash,
         string clientId,

@@ -1,6 +1,8 @@
 # .NET
 backend/**/bin/
 backend/**/obj/
+database/**/bin/
+database/**/obj/
 
 # Node / Tailwind
 frontend/node_modules/

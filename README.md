@@ -4,15 +4,15 @@ Outil centralisé de gestion des utilisateurs et d'authentification (identity pr
 
 ## Structure
 
-- `database/` — schéma SQL Server (tables, vues, procédures stockées) et script de déploiement des migrations
+- `database/` — schéma PostgreSQL (tables, vues, fonctions) et script de déploiement des migrations
 - `backend/` — API .NET Core 10 (sert aussi le frontend) ; tests unitaires dans `backend/tests/`
 - `frontend/` — pages HTML/Vue.js (sans bundler) + Tailwind CSS
 
 ## Démarrage avec Docker
 
-`docker-compose.yml` utilise le SQL Server existant (`AUTHSPE_DB_SERVER`, par défaut le conteneur `sqlserver2025` de l'hôte, vu des conteneurs comme `host.docker.internal,1434`) et lance deux services : `db-migrate` (crée la base si besoin et applique les migrations, puis s'arrête) et `authspe` (l'API, qui sert aussi le frontend, image construite par le `Dockerfile`).
+`docker-compose.yml` utilise le PostgreSQL existant (`AUTHSPE_DB_HOST`, par défaut le conteneur `postgres` de l'hôte, vu des conteneurs comme `host.docker.internal:5432`) et lance deux services : `db-migrate` (applique les migrations, puis s'arrête) et `authspe` (l'API, qui sert aussi le frontend, image construite par le `Dockerfile`).
 
-1. Copier `.env.example` en `.env` et le remplir (serveur, compte et mot de passe SQL, URL publique `AUTHSPE_ISSUER`, ports). `.env` n'est jamais commité.
+1. Créer la base et son compte (une seule fois, voir `database/README.md`), puis copier `.env.example` en `.env` et le remplir (serveur, compte et mot de passe PostgreSQL, URL publique `AUTHSPE_ISSUER`, ports). `.env` n'est jamais commité.
 2. Générer la clé de signature des jetons et la clé de chiffrement MFA (une seule fois, jamais commitées, à sauvegarder) :
    ```bash
    mkdir -p secrets && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out secrets/signing-key.pem
@@ -24,12 +24,12 @@ Outil centralisé de gestion des utilisateurs et d'authentification (identity pr
    docker compose run --rm authspe create-admin --email admin@exemple.fr --first-name Prénom --last-name Nom
    ```
 
-Sur `sqlserver2025`, la base `AuthSPE` a ses fichiers dans `/var/opt/mssql/authspe`, à l'intérieur du conteneur : le dossier de données monté depuis Windows ne permet pas de créer de base (erreur système 31). Elle survit à un redémarrage du conteneur, pas à sa recréation. En production, placer AuthSPE derrière un reverse proxy HTTPS, mettre l'URL `https://` publique dans `AUTHSPE_ISSUER` et déclarer le proxy dans `AUTHSPE_TRUSTED_PROXIES` (voir « Protection (Phase 5) »).
+En production, placer AuthSPE derrière un reverse proxy HTTPS, mettre l'URL `https://` publique dans `AUTHSPE_ISSUER` et déclarer le proxy dans `AUTHSPE_TRUSTED_PROXIES` (voir « Protection (Phase 5) »).
 
 ## Démarrage rapide (dev local, sans Docker)
 
 1. Déployer la base de données : voir `database/README.md`
-2. Configurer la chaîne de connexion du backend : `dotnet user-secrets set "ConnectionStrings:AuthSPE" "..."` dans `backend/src/AuthSPE.Api`
+2. Configurer la chaîne de connexion du backend : `dotnet user-secrets set "ConnectionStrings:AuthSPE" "Host=localhost;Database=authspe;Username=authspe;Password=..."` dans `backend/src/AuthSPE.Api`
 3. Générer le CSS frontend : `cd frontend && npm install && npm run build:css`
 4. Créer le premier administrateur (l'API étant protégée, c'est le seul moyen) :
    ```bash
@@ -68,7 +68,7 @@ Référence interactive de l'API pour les développeurs des applications du club
 
 ## SSO (Phase 3)
 
-- **Session** : après la connexion, le cookie `__Host-authspe_session` (HttpOnly, Secure, SameSite=Lax) contient un jeton aléatoire opaque. La table `Sessions` n'en garde que le hash SHA-256. Chaque requête vérifie la session en base (`sp_Session_Validate`) : une déconnexion, une désactivation du compte ou un retrait des droits d'admin s'appliquent immédiatement. Toutes les applications qui passent par `/oauth/authorize` partagent cette session : l'utilisateur ne saisit son mot de passe qu'une fois.
+- **Session** : après la connexion, le cookie `__Host-authspe_session` (HttpOnly, Secure, SameSite=Lax) contient un jeton aléatoire opaque. La table `sessions` n'en garde que le hash SHA-256. Chaque requête vérifie la session en base (`sp_session_validate`) : une déconnexion, une désactivation du compte ou un retrait des droits d'admin s'appliquent immédiatement. Toutes les applications qui passent par `/oauth/authorize` partagent cette session : l'utilisateur ne saisit son mot de passe qu'une fois.
 - **Durées** (section `Session` de la configuration, variables `AUTHSPE_SESSION_*` en Docker) :
   - session normale : cookie de navigateur, fermée après `IdleTimeoutMinutes` (480) d'inactivité, et au plus tard après `MaxLifetimeHours` (24) ;
   - « Rester connecté sur cet appareil » : session et cookie de `PersistentLifetimeDays` (30 jours).
