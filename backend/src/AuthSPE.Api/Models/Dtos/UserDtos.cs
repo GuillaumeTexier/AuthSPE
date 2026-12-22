@@ -64,6 +64,12 @@ public sealed record LoginResponse(
         new(null, null, null, null, false, null, MfaRequired: true, MfaMethods: methods);
 }
 
+public sealed record ForgotPasswordRequest(string Email);
+
+public sealed record ResetPasswordRequest(
+    [property: Description("Jeton du lien reçu par email (partie `#token=` de l'adresse).")] string Token,
+    [property: Description("Nouveau mot de passe, de 12 à 128 caractères.")] string Password);
+
 public sealed record CurrentUserResponse(
     Guid UserGuid,
     string FirstName,

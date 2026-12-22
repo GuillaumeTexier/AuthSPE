@@ -30,6 +30,9 @@
                 <p v-if="loggedOut" class="rounded-md bg-gray-100 px-3 py-2 text-sm text-gray-700">
                     Vous avez été déconnecté.
                 </p>
+                <p v-if="passwordReset" role="status" class="rounded-md bg-green-100 px-3 py-2 text-sm text-green-800">
+                    Votre mot de passe a été modifié. Connectez-vous avec le nouveau.
+                </p>
 
                 <div>
                     <label for="email" class="block text-sm font-medium text-gray-700">Email</label>
@@ -73,6 +76,10 @@
                 >
                     {{ isSubmitting ? "Connexion..." : "Se connecter" }}
                 </button>
+
+                <p class="text-center text-sm">
+                    <a :href="forgotPasswordUrl" class="text-club-navy hover:underline">Mot de passe oublié ?</a>
+                </p>
             </form>
 
             <div v-else class="space-y-4">

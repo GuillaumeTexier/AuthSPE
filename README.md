@@ -148,6 +148,18 @@ Toutes les limites sont par adresse IP. Derrière un proxy, AuthSPE ne voit que 
   ```
   On peut ajouter `limit_req` / `limit_conn` côté proxy pour filtrer encore plus tôt. Une attaque volumétrique (saturation du réseau) ne peut être arrêtée que par l'hébergeur ou un service comme Cloudflare, en amont du serveur.
 
+## Mot de passe oublié
+
+Le lien « Mot de passe oublié ? » de la page de connexion envoie par email un lien à usage unique, valable 30 min, vers la page où choisir un nouveau mot de passe (12 à 128 caractères). Un administrateur peut aussi l'envoyer depuis la page Utilisateurs (« Envoyer un lien de réinitialisation »).
+
+- **Confidentialité** : la réponse est toujours la même, que le compte existe ou non. La recherche du compte et l'envoi se font en arrière-plan : le temps de réponse ne révèle rien non plus.
+- **Limites** : 3 liens par heure et par compte (`PasswordReset:MaxPerHour`), en plus de la limite de connexion par adresse IP.
+- **Lien** : la base (`password_resets`) n'en garde que le hash SHA-256. Il devient inutilisable après usage, si le compte est désactivé, si son email change ou si son mot de passe est changé autrement.
+- **Après le changement** : toutes les sessions de l'utilisateur sont fermées et un email de confirmation est envoyé. L'utilisateur se connecte ensuite normalement ; la MFA, s'il l'a activée, reste demandée. Un blocage temporaire du compte est levé, sauf si la MFA est active.
+- **Configuration** : section `Mail` (`AUTHSPE_MAIL_*` en Docker). Pour OVH : `ssl0.ovh.net`, port 465, `SslOnConnect`, avec l'adresse complète de la boîte comme compte. Le mot de passe ne va jamais dans `appsettings*.json`. Hôte vide : aucun envoi, la demande répond 503.
+- **En développement** : les emails partent vers `localhost:1025`, sans TLS. Lancer un serveur de test, par exemple `docker run -d -p 127.0.0.1:1025:1025 -p 127.0.0.1:1080:1080 maildev/maildev`, et lire les messages sur http://localhost:1080.
+- **File en mémoire** : un lien en clair n'est jamais écrit en base. Si AuthSPE redémarre avant l'envoi, l'utilisateur refait sa demande. Un envoi raté est réessayé après 5 s, puis 30 s.
+
 ## Webhook de modification d'un utilisateur
 
 À chaque **création** ou **modification** d'un utilisateur, AuthSPE prévient **toutes les applications actives qui ont une URL de webhook**. Est une modification : nom, prénom, email, licence ou activation, y compris une désactivation. Un changement de mot de passe, de droits d'admin ou de MFA ne déclenche rien.
@@ -181,7 +193,8 @@ Toutes les limites sont par adresse IP. Derrière un proxy, AuthSPE ne voit que 
 
 - [x] Phase 1 — Socle : base de données, CRUD Applications/Utilisateurs, API, page de login
 - [x] Phase 2 — OAuth 2.0 + JWT : Authorization Code + PKCE, client_credentials, JWKS, API protégée, droits d'admin
-- [x] Phase 3 — SSO via cookies : sessions en base, « Rester connecté », déconnexion initiée par l'application. Pas encore fait : déconnexion back-channel des applications, fermeture de toutes les sessions d'un utilisateur.
+- [x] Phase 3 — SSO via cookies : sessions en base, « Rester connecté », déconnexion initiée par l'application. Pas encore fait : déconnexion back-channel des applications, fermeture à la demande de toutes les sessions d'un utilisateur (seule la réinitialisation du mot de passe le fait).
 - [x] Phase 4 — MFA facultative : TOTP, clés WebAuthn, codes de secours, réinitialisation par un admin
 - [x] Phase 5 — Protection : limites par IP (globale, connexion, MFA), blocage temporaire par compte, hachage borné, limites Kestrel, en-têtes de sécurité, reverse proxy de confiance
 - [x] Webhook de modification d'un utilisateur : jeton signé (SET), avis minimal, file en base avec reprises, suivi dans la page Applications
+- [x] Mot de passe oublié : lien à usage unique par email, envoi par un administrateur

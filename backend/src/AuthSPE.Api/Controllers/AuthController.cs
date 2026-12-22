@@ -25,6 +25,7 @@ public sealed class AuthController(
     IUserService userService,
     MfaService mfaService,
     SessionManager sessionManager,
+    PasswordResetService passwordResetService,
     IOptions<MfaOptions> mfaOptions) : ControllerBase
 {
     [EndpointSummary("Se connecter avec email et mot de passe")]
@@ -106,6 +107,41 @@ public sealed class AuthController(
     {
         var outcome = await mfaService.VerifyWebAuthnLoginAsync(MfaLoginCookie.Read(Request), request.Assertion, cancellationToken);
         return await FinishMfaLoginAsync(outcome, request.ReturnUrl, "La clé de sécurité n'a pas été reconnue.", cancellationToken);
+    }
+
+    /// <summary>Same answer, in the same time, whether or not the account exists: the lookup is done in the background.</summary>
+    [EndpointSummary("Mot de passe oublié : demander un lien")]
+    [EndpointDescription("Envoie par email un lien à usage unique, valable 30 min. La réponse est la même si aucun compte actif n'a cette adresse. 3 liens par heure et par compte au plus. 503 : l'envoi d'emails n'est pas configuré, ou est surchargé.")]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    [HttpPost("password/forgot")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public IActionResult ForgotPassword(ForgotPasswordRequest request) =>
+        passwordResetService.TryRequest(request.Email)
+            ? Accepted()
+            : Problem(
+                title: "L'envoi d'emails est indisponible. Réessayez plus tard ou contactez un administrateur.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+
+    [EndpointSummary("Mot de passe oublié : choisir un nouveau mot de passe")]
+    [EndpointDescription("Le lien ne sert qu'une fois. Toutes les sessions de l'utilisateur sont fermées et aucune n'est ouverte : il se connecte ensuite normalement, avec son second facteur s'il en a un.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [HttpPost("password/reset")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken cancellationToken)
+    {
+        if (PasswordPolicy.Check(request.Password) is { } refusal)
+        {
+            return Problem(title: refusal, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        return await passwordResetService.CompleteAsync(request.Token, request.Password, cancellationToken)
+            ? NoContent()
+            : Problem(
+                title: "Ce lien n'est plus valable. Demandez-en un nouveau.",
+                statusCode: StatusCodes.Status400BadRequest);
     }
 
     [EndpointSummary("Se déconnecter")]

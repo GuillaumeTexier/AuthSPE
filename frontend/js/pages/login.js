@@ -8,6 +8,8 @@ Vue.createApp({
             rememberMe: false,
             // Set by /oauth/logout when no application return address applies.
             loggedOut: new URLSearchParams(window.location.search).has("loggedOut"),
+            // Set by the reset page once the new password is saved.
+            passwordReset: new URLSearchParams(window.location.search).has("passwordReset"),
             mfaMethods: [],
             // "totp" or "recovery": which code the second step asks for.
             codeMode: "totp",
@@ -23,6 +25,10 @@ Vue.createApp({
             // The server validates returnUrl (local paths only) and sends it back as redirectUrl.
             return new URLSearchParams(window.location.search).get("returnUrl");
         },
+        forgotPasswordUrl() {
+            return "./forgot-password.html"
+                + (this.returnUrl ? `?returnUrl=${encodeURIComponent(this.returnUrl)}` : "");
+        },
         offersTotp() {
             return this.mfaMethods.includes("totp");
         },
@@ -37,6 +43,7 @@ Vue.createApp({
         async submitLogin() {
             this.errorMessage = "";
             this.loggedOut = false;
+            this.passwordReset = false;
             this.isSubmitting = true;
             try {
                 const response = await AuthSpeApi.login(this.email, this.password, this.returnUrl, this.rememberMe);

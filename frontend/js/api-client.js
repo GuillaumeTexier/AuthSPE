@@ -87,6 +87,22 @@ const AuthSpeApi = (() => {
             });
         },
 
+        forgotPassword(email) {
+            return request("/api/auth/password/forgot", {
+                method: "POST",
+                body: JSON.stringify({ email }),
+                skipLoginRedirect: true
+            });
+        },
+
+        resetPassword(token, password) {
+            return request("/api/auth/password/reset", {
+                method: "POST",
+                body: JSON.stringify({ token, password }),
+                skipLoginRedirect: true
+            });
+        },
+
         // "Mon compte": the signed-in user's own second factors.
         accountMfa() {
             return request("/api/account/mfa");
@@ -152,6 +168,10 @@ const AuthSpeApi = (() => {
 
         resetUserMfa(userGuid) {
             return request(`/api/users/${userGuid}/mfa/reset`, { method: "POST" });
+        },
+
+        sendPasswordResetLink(userGuid) {
+            return request(`/api/users/${userGuid}/password/reset-link`, { method: "POST" });
         },
 
         searchApplications(params = {}) {

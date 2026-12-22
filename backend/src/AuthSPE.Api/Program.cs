@@ -1,8 +1,10 @@
 using AuthSPE.Api.Auth;
 using AuthSPE.Api.Auth.Mfa;
+using AuthSPE.Api.Auth.PasswordReset;
 using AuthSPE.Api.Auth.Protection;
 using AuthSPE.Api.Data;
 using AuthSPE.Api.Data.Repositories;
+using AuthSPE.Api.Mail;
 using AuthSPE.Api.OpenApi;
 using AuthSPE.Api.Services;
 using AuthSPE.Api.Webhooks;
@@ -28,6 +30,8 @@ builder.Services.AddAuthSpeAuthentication(builder.Configuration);
 builder.Services.AddAuthSpeMfa(builder.Configuration);
 builder.Services.AddAuthSpeProtection(builder.Configuration);
 builder.Services.AddAuthSpeWebhooks(builder.Configuration);
+builder.Services.AddAuthSpeMail(builder.Configuration);
+builder.Services.AddAuthSpePasswordReset(builder.Configuration);
 
 var app = builder.Build();
 

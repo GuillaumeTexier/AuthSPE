@@ -46,6 +46,13 @@ services:
       Protection__AuthPermitPerMinute: ${AUTHSPE_RATE_LIMIT_AUTH_PER_MINUTE:-20}
       # User-modification webhooks: waits before each retry, in seconds (then abandoned).
       Webhooks__RetryDelaysSeconds: ${AUTHSPE_WEBHOOK_RETRY_DELAYS:-60,300,1800,7200,43200}
+      # Outgoing email ("forgotten password" links). Empty host: no email, the feature answers 503.
+      Mail__Host: ${AUTHSPE_MAIL_HOST:-}
+      Mail__Port: ${AUTHSPE_MAIL_PORT:-465}
+      Mail__Security: ${AUTHSPE_MAIL_SECURITY:-SslOnConnect}
+      Mail__UserName: ${AUTHSPE_MAIL_USER:-}
+      Mail__Password: ${AUTHSPE_MAIL_PASSWORD:-}
+      Mail__FromAddress: ${AUTHSPE_MAIL_FROM:-}
       # API reference (/scalar, /openapi/v1.json): off outside Development unless set to true.
       ApiDocs__Enabled: ${AUTHSPE_API_DOCS:-false}
     # RSA signing key (PEM) and MFA encryption key (32 raw bytes), generated once on the host and

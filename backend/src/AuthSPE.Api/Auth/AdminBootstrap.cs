@@ -50,9 +50,9 @@ public static class AdminBootstrap
             password = Console.ReadLine();
         }
 
-        if (string.IsNullOrEmpty(password) || password.Length < 12)
+        if (password is null || PasswordPolicy.Check(password) is not null)
         {
-            Console.Error.WriteLine("Le mot de passe doit contenir au moins 12 caractères.");
+            Console.Error.WriteLine(PasswordPolicy.Check(password));
             return 1;
         }
 

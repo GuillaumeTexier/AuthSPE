@@ -4,6 +4,7 @@ Vue.createApp({
             users: [],
             search: "",
             errorMessage: "",
+            infoMessage: "",
             form: this.emptyForm(),
             editingGuid: null,
             currentUser: null
@@ -23,6 +24,7 @@ Vue.createApp({
             return { firstName: "", lastName: "", licenceNumber: "", email: "", password: "", isActive: true };
         },
         async reload() {
+            this.infoMessage = "";
             this.errorMessage = "";
             try {
                 this.users = await AuthSpeApi.searchUsers(this.search ? { search: this.search } : {});
@@ -94,6 +96,19 @@ Vue.createApp({
         },
         async logout() {
             await AuthSpeApi.logout();
+        },
+        async sendResetLink(user) {
+            if (!window.confirm(`Envoyer à ${user.email} un lien pour choisir un nouveau mot de passe ?`)) {
+                return;
+            }
+            this.errorMessage = "";
+            this.infoMessage = "";
+            try {
+                await AuthSpeApi.sendPasswordResetLink(user.userGuid);
+                this.infoMessage = `Le lien de réinitialisation est en cours d'envoi à ${user.email}.`;
+            } catch (error) {
+                this.errorMessage = error.message;
+            }
         },
         async resetMfa(user) {
             const question = `Réinitialiser la vérification en deux étapes de ${user.firstName} ${user.lastName} ?\n\n`

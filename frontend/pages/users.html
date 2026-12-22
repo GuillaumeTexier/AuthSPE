@@ -22,6 +22,7 @@
         </header>
 
         <p v-if="errorMessage" class="mb-4 text-sm text-club-red">{{ errorMessage }}</p>
+        <p v-if="infoMessage" role="status" class="mb-4 text-sm text-green-800">{{ infoMessage }}</p>
 
         <section class="bg-white rounded-xl shadow p-6 mb-8">
             <h2 class="font-semibold mb-4">{{ editingGuid ? "Modifier l'utilisateur" : "Nouvel utilisateur" }}</h2>
@@ -105,6 +106,7 @@
                         </td>
                         <td class="py-2 text-right space-x-3">
                             <button @click="startEdit(user)" class="text-club-navy hover:underline">Modifier</button>
+                            <button v-if="user.isActive" @click="sendResetLink(user)" class="text-club-navy hover:underline">Envoyer un lien de réinitialisation</button>
                             <button v-if="user.mfaEnabled" @click="resetMfa(user)" class="text-club-navy hover:underline">Réinitialiser la MFA</button>
                             <button v-if="user.isActive && !(currentUser && user.userGuid === currentUser.userGuid)" @click="removeUser(user)" class="text-club-red hover:underline">Désactiver</button>
                         </td>

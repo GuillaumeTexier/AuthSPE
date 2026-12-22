@@ -8,7 +8,7 @@ AuthSPE is a centralized user-management and authentication tool for Stade Poite
 
 Scope from the spec: application management (name, url, client_id, client_secret, redirect URIs, user-modification webhook, guid), user management (nom, prenom, licence, email, hashed password, guid), OAuth 2.0 with JWT, SSO via cookies, REST API to search/create/modify users, login page, DDoS protection, optional MFA (TOTP, WebAuthn). **No groups or roles** — the only privilege is the `users.is_admin` flag.
 
-Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT), 3 (server-side SSO sessions, app-initiated logout) 4 (optional MFA: TOTP, WebAuthn, recovery codes) and 5 (rate limits, per-account lockout, security headers) are done, as is the user-modification webhook; back-channel logout and "revoke all sessions" were left out of Phase 3.
+Status: Phases 1 (CRUD foundation), 2 (OAuth 2.0 + JWT), 3 (server-side SSO sessions, app-initiated logout) 4 (optional MFA: TOTP, WebAuthn, recovery codes) and 5 (rate limits, per-account lockout, security headers) are done, as are the user-modification webhook and the "forgotten password" flow; back-channel logout and "revoke all sessions" were left out of Phase 3.
 
 ## Commands
 
@@ -45,6 +45,11 @@ Docker: `.env` (gitignored, template `.env.example`) feeds `docker-compose.yml`;
   - `sp_user_create/update/delete` queue one row per active application with a `webhook_url` in `webhook_deliveries`, inside their transaction. `sp_user_update` does so only on a real change (case-sensitive comparison). Password, admin and MFA changes send nothing.
   - `WebhookDispatcher` (hosted service, woken by `WebhookSignal` after user writes, otherwise polls) leases due rows with `sp_webhook_delivery_claim_due` (FOR UPDATE SKIP LOCKED). It POSTs a Security Event Token: `TokenService.CreateSecurityEventToken`, typ `secevent+jwt`, aud = client_id, `token_use=webhook`, jti = event_guid, events = {urn:authspe:event:<type>: {user_guid}}. Minimal content, no personal data.
   - Delivery uses the `webhooks` HttpClient with no redirects. Any 2xx is delivered; other answers are retried per `Webhooks:RetryDelaysSeconds`, then abandoned.
+- **Forgotten password** (`Auth/PasswordReset/`, `Services/PasswordResetService.cs`, `Mail/`, migration V010):
+  - `POST /api/auth/password/forgot` only queues the address (`PasswordResetQueue`, in memory: a usable link is never stored); `PasswordResetWorker` looks up the account and sends. The answer and its timing never depend on the account. Never log an address or a link.
+  - Links are `OpaqueToken`s in the URL fragment, hashed in `password_resets`, 30 min, 3 per account and hour. `sp_password_reset_complete` atomically sets the password, cancels the other links and closes sessions, pending MFA logins and authorization codes. No session is opened; MFA stays required, and the login lock is lifted only without MFA.
+  - `POST /api/users/{guid}/password/reset-link` (administrators) sends the same link. `PasswordPolicy` (12 to 128 characters) applies to the reset and to `create-admin`.
+  - Email goes through MailKit (`IMailSender`, section `Mail`; empty `Host` = disabled, 503). In Development it targets a local test server on `localhost:1025`.
 - **API reference** (`OpenApi/`): native `Microsoft.AspNetCore.OpenApi` document (`/openapi/v1.json`) rendered by Scalar (`/scalar`), mapped in Development or when `ApiDocs:Enabled` is true.
   - The public text is French: `[EndpointSummary]`, `[EndpointDescription]`, `[Tags(ApiTags.X)]` on actions, `[property: Description]` on DTOs. `///` comments stay English developer notes.
   - `AuthSpeOperationTransformer` derives security requirements and 401/403/429 from the `[Authorize]` policies, and documents the hand-read `/oauth/token` form. `AuthSpeDocumentTransformer` holds the introduction, security schemes and the webhook (OpenAPI 3.1 `webhooks`).

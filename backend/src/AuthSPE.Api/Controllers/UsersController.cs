@@ -16,7 +16,10 @@ namespace AuthSPE.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthConstants.AdminOrUserApiPolicy)]
 [Route("api/users")]
-public sealed class UsersController(IUserService userService, MfaService mfaService) : ControllerBase
+public sealed class UsersController(
+    IUserService userService,
+    MfaService mfaService,
+    PasswordResetService passwordResetService) : ControllerBase
 {
     [EndpointSummary("Créer un utilisateur")]
     [EndpointDescription("Envoie le webhook `user-created` aux applications qui en ont un.")]
@@ -80,6 +83,31 @@ public sealed class UsersController(IUserService userService, MfaService mfaServ
         var updated = await userService.UpdatePasswordAsync(userGuid, request, cancellationToken);
         return updated ? NoContent() : NotFound();
     }
+
+    [EndpointSummary("Envoyer un lien de réinitialisation du mot de passe")]
+    [EndpointDescription("L'utilisateur reçoit par email un lien à usage unique et choisit lui-même son nouveau mot de passe. 3 liens par heure et par compte au plus, demandes de l'utilisateur comprises (429 au-delà). 409 : compte désactivé. 503 : l'envoi d'emails n'est pas configuré, ou est surchargé.")]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    [HttpPost("{userGuid:guid}/password/reset-link")]
+    [Authorize(Policy = AuthConstants.AdminPolicy)]
+    public async Task<IActionResult> SendPasswordResetLink(Guid userGuid, CancellationToken cancellationToken) =>
+        await passwordResetService.SendLinkAsync(userGuid, cancellationToken) switch
+        {
+            ResetLinkOutcome.Queued => Accepted(),
+            ResetLinkOutcome.UnknownUser => NotFound(),
+            ResetLinkOutcome.InactiveUser => Problem(
+                title: "Ce compte est désactivé.",
+                statusCode: StatusCodes.Status409Conflict),
+            ResetLinkOutcome.TooManyLinks => Problem(
+                title: "Trop de liens ont déjà été envoyés à cet utilisateur. Réessayez dans une heure.",
+                statusCode: StatusCodes.Status429TooManyRequests),
+            _ => Problem(
+                title: "L'envoi d'emails est indisponible (serveur SMTP non configuré ou surchargé).",
+                statusCode: StatusCodes.Status503ServiceUnavailable)
+        };
 
     [EndpointSummary("Donner ou retirer les droits d'administrateur")]
     [EndpointDescription("Un administrateur ne peut pas retirer ses propres droits.")]

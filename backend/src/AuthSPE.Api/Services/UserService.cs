@@ -11,7 +11,7 @@ public sealed class UserService(
     LoginProtectionService loginProtection,
     WebhookSignal webhookSignal) : IUserService
 {
-    private const string CurrentPasswordAlgorithm = "AspNetCoreIdentityV3";
+    internal const string CurrentPasswordAlgorithm = "AspNetCoreIdentityV3";
 
     public async Task<CreateUserResponse> CreateAsync(CreateUserRequest request, CancellationToken cancellationToken)
     {
