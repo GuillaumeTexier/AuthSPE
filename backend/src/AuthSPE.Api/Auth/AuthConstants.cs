@@ -33,6 +33,10 @@ public static class AuthConstants
         public const string TokenUse = "token_use";
         public const string ClientId = "client_id";
         public const string Email = "email";
+
+        /// <summary>The login (OpenID Connect name). It may change: applications rely on "sub".</summary>
+        public const string PreferredUserName = "preferred_username";
+
         public const string GivenName = "given_name";
         public const string FamilyName = "family_name";
         public const string Licence = "licence";

@@ -22,14 +22,22 @@ public sealed class UsersController(
     PasswordResetService passwordResetService) : ControllerBase
 {
     [EndpointSummary("Créer un utilisateur")]
-    [EndpointDescription("Envoie le webhook `user-created` aux applications qui en ont un.")]
+    [EndpointDescription("Sans `login`, l'utilisateur reçoit prenom.nom, suivi d'un numéro s'il est déjà pris ; la réponse donne le login attribué. 409 : login demandé déjà utilisé. Envoie le webhook `user-created` aux applications qui en ont un.")]
     [ProducesResponseType<CreateUserResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpPost]
     public async Task<ActionResult<CreateUserResponse>> Create(CreateUserRequest request, CancellationToken cancellationToken)
     {
-        var response = await userService.CreateAsync(request, cancellationToken);
-        return CreatedAtAction(nameof(GetByGuid), new { userGuid = response.UserGuid }, response);
+        try
+        {
+            var response = await userService.CreateAsync(request, cancellationToken);
+            return CreatedAtAction(nameof(GetByGuid), new { userGuid = response.UserGuid }, response);
+        }
+        catch (LoginNameException e)
+        {
+            return Problem(title: e.Message, statusCode: e.StatusCode);
+        }
     }
 
     [EndpointSummary("Lire un utilisateur")]
@@ -43,10 +51,10 @@ public sealed class UsersController(
     }
 
     [EndpointSummary("Rechercher des utilisateurs")]
-    [EndpointDescription("Recherche dans le nom, le prénom, l'email et le numéro de licence, filtre facultatif sur l'état actif, résultats paginés.")]
+    [EndpointDescription("Recherche dans le nom, le prénom, le login, l'email et le numéro de licence, filtre facultatif sur l'état actif, résultats paginés.")]
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> Search(
-        [FromQuery, Description("Texte cherché dans le nom, le prénom, l'email ou le numéro de licence.")] string? search,
+        [FromQuery, Description("Texte cherché dans le nom, le prénom, le login, l'email ou le numéro de licence.")] string? search,
         [FromQuery, Description("true : comptes actifs seulement ; false : désactivés seulement ; absent : tous.")] bool? isActive,
         [FromQuery, Description("Page, à partir de 1.")] int page = 1,
         [FromQuery, Description("Nombre de résultats par page.")] int pageSize = 50,
@@ -57,10 +65,11 @@ public sealed class UsersController(
     }
 
     [EndpointSummary("Modifier un utilisateur")]
-    [EndpointDescription("Nom, prénom, licence, email et activation. Envoie le webhook `user-updated` si une valeur change. Un administrateur ne peut pas désactiver son propre compte.")]
+    [EndpointDescription("Nom, prénom, licence, email, login et activation ; le login est inchangé s'il est absent. 409 : login déjà utilisé. Envoie le webhook `user-updated` si une valeur change. Un administrateur ne peut pas désactiver son propre compte.")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpPut("{userGuid:guid}")]
     public async Task<IActionResult> Update(Guid userGuid, UpdateUserRequest request, CancellationToken cancellationToken)
     {
@@ -69,8 +78,15 @@ public sealed class UsersController(
             return CannotDeactivateSelf();
         }
 
-        var updated = await userService.UpdateAsync(userGuid, request, cancellationToken);
-        return updated ? NoContent() : NotFound();
+        try
+        {
+            var updated = await userService.UpdateAsync(userGuid, request, cancellationToken);
+            return updated ? NoContent() : NotFound();
+        }
+        catch (LoginNameException e)
+        {
+            return Problem(title: e.Message, statusCode: e.StatusCode);
+        }
     }
 
     [EndpointSummary("Changer le mot de passe d'un utilisateur")]

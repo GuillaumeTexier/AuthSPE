@@ -6,8 +6,8 @@ namespace AuthSPE.Api.Auth.PasswordReset;
 /// <summary>Work for <see cref="PasswordResetWorker"/>.</summary>
 public abstract record PasswordResetJob
 {
-    /// <summary>Address typed by a visitor: the account, if any, is only looked up by the worker.</summary>
-    public sealed record Request(string Email) : PasswordResetJob;
+    /// <summary>Login or email typed by a visitor: the accounts, if any, are only looked up by the worker.</summary>
+    public sealed record Request(string Identifier) : PasswordResetJob;
 
     public sealed record Send(MailContent Mail) : PasswordResetJob;
 }

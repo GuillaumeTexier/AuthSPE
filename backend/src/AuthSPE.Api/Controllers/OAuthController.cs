@@ -100,7 +100,7 @@ public sealed class OAuthController(
     }
 
     [EndpointSummary("Obtenir un jeton d'accès")]
-    [EndpointDescription("`authorization_code` : échange le code reçu sur `redirect_uri` contre un jeton utilisateur (`aud` = `client_id`, claims `sub`, `email`, `given_name`, `family_name`, `licence`). Le code est à usage unique et valable 60 s ; présenté avec un mauvais client, une mauvaise `redirect_uri` ou un mauvais `code_verifier`, il est perdu.\n\n`client_credentials` : jeton d'application (`aud` = `authspe-api`) pour l'API utilisateurs.\n\nPas de refresh token : en demander un nouveau à l'expiration.")]
+    [EndpointDescription("`authorization_code` : échange le code reçu sur `redirect_uri` contre un jeton utilisateur (`aud` = `client_id`, claims `sub`, `preferred_username`, `email`, `given_name`, `family_name`, `licence`). Le code est à usage unique et valable 60 s ; présenté avec un mauvais client, une mauvaise `redirect_uri` ou un mauvais `code_verifier`, il est perdu.\n\n`client_credentials` : jeton d'application (`aud` = `authspe-api`) pour l'API utilisateurs.\n\nPas de refresh token : en demander un nouveau à l'expiration.")]
     [ProducesResponseType<OAuthTokenResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<OAuthErrorResponse>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<OAuthErrorResponse>(StatusCodes.Status401Unauthorized)]
@@ -188,7 +188,7 @@ public sealed class OAuthController(
             return Unauthorized();
         }
 
-        return Ok(new UserInfoResponse(user.UserGuid, user.Email, user.FirstName, user.LastName, user.LicenceNumber));
+        return Ok(new UserInfoResponse(user.UserGuid, user.Login, user.Email, user.FirstName, user.LastName, user.LicenceNumber));
     }
 
     private async Task<IActionResult> ExchangeAuthorizationCodeAsync(IFormCollection form, string clientId, CancellationToken cancellationToken)
@@ -219,7 +219,7 @@ public sealed class OAuthController(
             return TokenError("invalid_grant", "The user account is no longer active.");
         }
 
-        var subject = new UserTokenSubject(user.UserGuid, user.Email, user.FirstName, user.LastName, user.LicenceNumber);
+        var subject = new UserTokenSubject(user.UserGuid, user.Login, user.Email, user.FirstName, user.LastName, user.LicenceNumber);
         return TokenResponse(tokenService.CreateUserAccessToken(subject, clientId));
     }
 

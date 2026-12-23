@@ -17,12 +17,12 @@ public sealed class ApiReferenceTests
         var token = JsonSerializer.Serialize(new OAuthTokenResponse("jwt", "Bearer", 900), WebJson);
         var error = JsonSerializer.Serialize(new OAuthErrorResponse("invalid_grant", "Expired."), WebJson);
         var userInfo = JsonSerializer.Serialize(
-            new UserInfoResponse(Guid.Empty, "a@b.fr", "Jean", "Dupont", null), WebJson);
+            new UserInfoResponse(Guid.Empty, "jean.dupont", "a@b.fr", "Jean", "Dupont", null), WebJson);
 
         Assert.Equal("""{"access_token":"jwt","token_type":"Bearer","expires_in":900}""", token);
         Assert.Equal("""{"error":"invalid_grant","error_description":"Expired."}""", error);
         Assert.Equal(
-            """{"sub":"00000000-0000-0000-0000-000000000000","email":"a@b.fr","given_name":"Jean","family_name":"Dupont","licence":null}""",
+            """{"sub":"00000000-0000-0000-0000-000000000000","preferred_username":"jean.dupont","email":"a@b.fr","given_name":"Jean","family_name":"Dupont","licence":null}""",
             userInfo);
     }
 

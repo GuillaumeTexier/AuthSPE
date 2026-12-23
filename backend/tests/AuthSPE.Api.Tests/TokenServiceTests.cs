@@ -13,7 +13,7 @@ public sealed class TokenServiceTests
     private static readonly SigningKeyProvider SigningKeys = new(RSA.Create(2048));
 
     private static readonly UserTokenSubject User = new(
-        Guid.Parse("6f1c2f43-4c39-4a0a-9a35-2f6f0f0c8c11"), "jean.dupont@example.org", "Jean", "Dupont", "123456");
+        Guid.Parse("6f1c2f43-4c39-4a0a-9a35-2f6f0f0c8c11"), "jean.dupont", "jean.dupont@example.org", "Jean", "Dupont", "123456");
 
     [Fact]
     public async Task UserAccessToken_ValidatesWithPublicKey_AndCarriesUserClaims()
@@ -25,6 +25,7 @@ public sealed class TokenServiceTests
         Assert.True(result.IsValid, result.Exception?.Message);
         Assert.Equal(User.UserGuid.ToString(), result.Claims["sub"]);
         Assert.Equal("user", result.Claims["token_use"]);
+        Assert.Equal("jean.dupont", result.Claims["preferred_username"]);
         Assert.Equal("jean.dupont@example.org", result.Claims["email"]);
         Assert.Equal("Jean", result.Claims["given_name"]);
         Assert.Equal("Dupont", result.Claims["family_name"]);

@@ -2,6 +2,7 @@ using AuthSPE.Api.Auth;
 using AuthSPE.Api.Auth.PasswordReset;
 using AuthSPE.Api.Data.Repositories;
 using AuthSPE.Api.Mail;
+using AuthSPE.Api.Models.Entities;
 using Microsoft.Extensions.Options;
 
 namespace AuthSPE.Api.Services;
@@ -26,8 +27,8 @@ public sealed class PasswordResetService(
     /// Visitor's request. False only when emails cannot be sent (disabled, queue full): the answer
     /// never depends on the account.
     /// </summary>
-    public bool TryRequest(string email) =>
-        mailOptions.Value.IsEnabled && queue.TryEnqueue(new PasswordResetJob.Request(email));
+    public bool TryRequest(string identifier) =>
+        mailOptions.Value.IsEnabled && queue.TryEnqueue(new PasswordResetJob.Request(identifier));
 
     /// <summary>Administrator's request, for a known user: says what happened.</summary>
     public async Task<ResetLinkOutcome> SendLinkAsync(Guid userGuid, CancellationToken cancellationToken)
@@ -48,7 +49,7 @@ public sealed class PasswordResetService(
             return ResetLinkOutcome.InactiveUser;
         }
 
-        var mail = await CreateLinkAsync(user.UserGuid, user.Email, user.FirstName, cancellationToken);
+        var mail = await CreateMailAsync([user], cancellationToken);
         if (mail is null)
         {
             return ResetLinkOutcome.TooManyLinks;
@@ -58,15 +59,22 @@ public sealed class PasswordResetService(
     }
 
     /// <summary>
-    /// Email to send for a visitor's request; null when no active account has this address, or when
-    /// it already got its share of links.
+    /// Email to send for a visitor's request: one link for a login; for an address, one link for each
+    /// of its accounts, in a single message. Null when no active account matches, or when they all
+    /// already got their share of links.
     /// </summary>
-    public async Task<MailContent?> PrepareLinkAsync(string email, CancellationToken cancellationToken)
+    public async Task<MailContent?> PrepareLinksAsync(string identifier, CancellationToken cancellationToken)
     {
-        var user = await users.GetByEmailForAuthAsync(email.Trim(), cancellationToken);
-        return user is { IsActive: true }
-            ? await CreateLinkAsync(user.UserGuid, user.Email, user.FirstName, cancellationToken)
-            : null;
+        identifier = identifier.Trim();
+        if (identifier.Contains('@'))
+        {
+            return await CreateMailAsync(await users.ListActiveByEmailAsync(identifier, cancellationToken), cancellationToken);
+        }
+
+        var login = LoginName.Normalize(identifier);
+        var account = LoginName.Check(login) is null ? await users.GetByLoginForAuthAsync(login, cancellationToken) : null;
+        var user = account is { IsActive: true } ? await users.GetByGuidAsync(account.UserGuid, cancellationToken) : null;
+        return user is null ? null : await CreateMailAsync([user], cancellationToken);
     }
 
     /// <summary>False when the link is unknown, used, expired, or no longer matches the account.</summary>
@@ -90,26 +98,34 @@ public sealed class PasswordResetService(
         // its failures share the same count, which mailbox access alone must not be able to clear.
         if (!user.MfaEnabled)
         {
-            await loginProtection.ResetAsync(user.Email, cancellationToken);
+            await loginProtection.ResetAsync(user.Login, cancellationToken);
         }
 
         if (mailOptions.Value.IsEnabled)
         {
-            queue.TryEnqueue(new PasswordResetJob.Send(PasswordResetEmails.PasswordChanged(user.Email, user.FirstName)));
+            queue.TryEnqueue(new PasswordResetJob.Send(PasswordResetEmails.PasswordChanged(user.Email, user.FirstName, user.Login)));
         }
 
         return true;
     }
 
-    private async Task<MailContent?> CreateLinkAsync(Guid userGuid, string email, string firstName, CancellationToken cancellationToken)
+    /// <summary>One message for accounts sharing an address; those over their quota are left out.</summary>
+    private async Task<MailContent?> CreateMailAsync(IReadOnlyList<UserEntity> accounts, CancellationToken cancellationToken)
     {
-        var token = OpaqueToken.Generate();
-        var created = await repository.CreateAsync(
-            userGuid, OpaqueToken.Hash(token), _options.LifetimeMinutes * 60, _options.MaxPerHour, cancellationToken);
+        var links = new List<AccountResetLink>();
+        foreach (var account in accounts)
+        {
+            var token = OpaqueToken.Generate();
+            if (await repository.CreateAsync(
+                account.UserGuid, OpaqueToken.Hash(token), _options.LifetimeMinutes * 60, _options.MaxPerHour, cancellationToken))
+            {
+                links.Add(new AccountResetLink(
+                    account.FirstName, account.Login, PasswordResetEmails.ResetUrl(jwtOptions.Value.Issuer, token)));
+            }
+        }
 
-        return created
-            ? PasswordResetEmails.ResetLink(
-                email, firstName, PasswordResetEmails.ResetUrl(jwtOptions.Value.Issuer, token), _options.LifetimeMinutes)
+        return links.Count > 0
+            ? PasswordResetEmails.ResetLinks(accounts[0].Email, links, _options.LifetimeMinutes)
             : null;
     }
 }

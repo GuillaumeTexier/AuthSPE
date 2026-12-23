@@ -58,42 +58,81 @@ public sealed class PasswordResetTests
     public void ResetLink_HasTheTokenInTheFragment_AndEncodesTheNameInHtmlOnly()
     {
         var url = PasswordResetEmails.ResetUrl("https://auth.example.org/", "abc_-1");
-        var mail = PasswordResetEmails.ResetLink("a@b.fr", "<b>Zoé</b>", url, 30);
+        var mail = PasswordResetEmails.ResetLinks("a@b.fr", [new AccountResetLink("<b>Zoé</b>", "zoe.martin", url)], 30);
 
         Assert.Equal("https://auth.example.org/pages/reset-password.html#token=abc_-1", url);
         Assert.Contains(url, mail.TextBody);
         Assert.Contains($"href=\"{url}\"", mail.HtmlBody);
         Assert.Contains("30 minutes", mail.TextBody);
+        Assert.Contains("zoe.martin", mail.TextBody);
+        Assert.Contains("zoe.martin", mail.HtmlBody);
         Assert.Contains("<b>Zoé</b>", mail.TextBody);
         Assert.DoesNotContain("<b>", mail.HtmlBody);
     }
 
-    [Fact]
-    public async Task PrepareLink_StoresOnlyTheHash_AndWritesToTheStoredAddress()
+    [Theory]
+    [InlineData(" JEAN@example.org ")]
+    [InlineData(" Jean.Dupont ")]
+    public async Task PrepareLink_StoresOnlyTheHash_AndWritesToTheStoredAddress(string identifier)
     {
         var context = new Context();
 
-        var mail = await context.Service.PrepareLinkAsync(" JEAN@example.org ", CancellationToken.None);
+        var mail = await context.Service.PrepareLinksAsync(identifier, CancellationToken.None);
 
         Assert.NotNull(mail);
         Assert.Equal("jean@example.org", mail.ToAddress);
         var token = mail.TextBody.Split("#token=")[1].Split('\n')[0].Trim();
-        Assert.Equal(OpaqueToken.Hash(token), context.Resets.CreatedHash);
+        Assert.Equal(OpaqueToken.Hash(token), Assert.Single(context.Resets.CreatedHashes));
+    }
+
+    [Fact]
+    public async Task PrepareLink_SharedAddress_OneMessageWithOneLinkPerAccount()
+    {
+        var context = new Context();
+        var child = context.Users.AddChild();
+
+        var mail = await context.Service.PrepareLinksAsync("jean@example.org", CancellationToken.None);
+
+        Assert.NotNull(mail);
+        Assert.Contains("jean.dupont", mail.TextBody);
+        Assert.Contains("lea.dupont", mail.TextBody);
+        Assert.Equal(3, mail.TextBody.Split("#token=").Length);
+        Assert.Equal(2, context.Resets.CreatedHashes.Distinct().Count());
+
+        // The child already got its share: only the parent's link is sent.
+        context.Resets.OverQuota.Add(child.UserGuid);
+        mail = await context.Service.PrepareLinksAsync("jean@example.org", CancellationToken.None);
+        Assert.NotNull(mail);
+        Assert.DoesNotContain("lea.dupont", mail.TextBody);
+    }
+
+    [Fact]
+    public async Task PrepareLink_ByLogin_LeavesTheRestOfTheFamilyOut()
+    {
+        var context = new Context();
+        context.Users.AddChild();
+
+        var mail = await context.Service.PrepareLinksAsync("lea.dupont", CancellationToken.None);
+
+        Assert.NotNull(mail);
+        Assert.Contains("lea.dupont", mail.TextBody);
+        Assert.DoesNotContain("jean.dupont", mail.TextBody);
     }
 
     [Fact]
     public async Task PrepareLink_UnknownInactiveOrOverQuota_SendsNothing()
     {
         var context = new Context();
-        Assert.Null(await context.Service.PrepareLinkAsync("inconnu@example.org", CancellationToken.None));
+        Assert.Null(await context.Service.PrepareLinksAsync("inconnu@example.org", CancellationToken.None));
 
         context.Users.User.IsActive = false;
-        Assert.Null(await context.Service.PrepareLinkAsync("jean@example.org", CancellationToken.None));
-        Assert.Null(context.Resets.CreatedHash);
+        Assert.Null(await context.Service.PrepareLinksAsync("jean@example.org", CancellationToken.None));
+        Assert.Null(await context.Service.PrepareLinksAsync("jean.dupont", CancellationToken.None));
+        Assert.Empty(context.Resets.CreatedHashes);
 
         context.Users.User.IsActive = true;
         context.Resets.AcceptCreate = false;
-        Assert.Null(await context.Service.PrepareLinkAsync("jean@example.org", CancellationToken.None));
+        Assert.Null(await context.Service.PrepareLinksAsync("jean@example.org", CancellationToken.None));
     }
 
     [Fact]
@@ -137,10 +176,11 @@ public sealed class PasswordResetTests
     public async Task Complete_LiftsTheLoginLock_OnlyWithoutSecondFactor(bool mfaEnabled, int expectedResets)
     {
         var context = new Context();
-        context.Resets.Completed = new PasswordResetUser(Guid.NewGuid(), "Jean", "jean@example.org", mfaEnabled);
+        context.Resets.Completed = new PasswordResetUser(Guid.NewGuid(), "Jean", "jean@example.org", "jean.dupont", mfaEnabled);
 
         Assert.True(await context.Service.CompleteAsync("token", GoodPassword, CancellationToken.None));
         Assert.Equal(expectedResets, context.Throttle.ResetKeys.Count);
+        Assert.All(context.Throttle.ResetKeys, key => Assert.Equal(LoginProtectionService.KeyFor("jean.dupont"), key));
     }
 
     [Fact]
@@ -187,13 +227,19 @@ public sealed class PasswordResetTests
     {
         public bool AcceptCreate { get; set; } = true;
         public bool Valid { get; set; } = true;
-        public string? CreatedHash { get; private set; }
-        public PasswordResetUser? Completed { get; set; } = new(Guid.NewGuid(), "Jean", "jean@example.org", false);
+        public HashSet<Guid> OverQuota { get; } = [];
+        public List<string> CreatedHashes { get; } = [];
+        public PasswordResetUser? Completed { get; set; } = new(Guid.NewGuid(), "Jean", "jean@example.org", "jean.dupont", false);
 
         public Task<bool> CreateAsync(Guid userGuid, string tokenHash, int lifetimeSeconds, int maxPerHour, CancellationToken cancellationToken)
         {
-            CreatedHash = AcceptCreate ? tokenHash : CreatedHash;
-            return Task.FromResult(AcceptCreate);
+            var accepted = AcceptCreate && !OverQuota.Contains(userGuid);
+            if (accepted)
+            {
+                CreatedHashes.Add(tokenHash);
+            }
+
+            return Task.FromResult(accepted);
         }
 
         public Task<bool> IsValidAsync(string tokenHash, CancellationToken cancellationToken) => Task.FromResult(Valid);
@@ -230,24 +276,43 @@ public sealed class PasswordResetTests
         public Task LockAsync(string throttleKey, int lockSeconds, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
-    /// <summary>A single user, jean@example.org.</summary>
+    /// <summary>jean.dupont, whose address can be shared with a child.</summary>
     private sealed class FakeUsers : IUserRepository
     {
         public UserEntity User { get; } = new()
         {
-            UserGuid = Guid.NewGuid(), FirstName = "Jean", Email = "jean@example.org", IsActive = true
+            UserGuid = Guid.NewGuid(), FirstName = "Jean", Login = "jean.dupont", Email = "jean@example.org", IsActive = true
         };
 
+        private readonly List<UserEntity> _children = [];
+
+        private IEnumerable<UserEntity> All => _children.Prepend(User);
+
+        public UserEntity AddChild()
+        {
+            var child = new UserEntity
+            {
+                UserGuid = Guid.NewGuid(), FirstName = "Léa", Login = "lea.dupont", Email = User.Email, IsActive = true
+            };
+            _children.Add(child);
+            return child;
+        }
+
         public Task<UserEntity?> GetByGuidAsync(Guid userGuid, CancellationToken cancellationToken) =>
-            Task.FromResult(userGuid == User.UserGuid ? User : null);
+            Task.FromResult(All.FirstOrDefault(u => u.UserGuid == userGuid));
 
-        public Task<UserAuthEntity?> GetByEmailForAuthAsync(string email, CancellationToken cancellationToken) =>
-            Task.FromResult(string.Equals(email, User.Email, StringComparison.OrdinalIgnoreCase)
-                ? new UserAuthEntity { UserGuid = User.UserGuid, FirstName = User.FirstName, Email = User.Email, IsActive = User.IsActive }
-                : null);
+        public Task<UserAuthEntity?> GetByLoginForAuthAsync(string login, CancellationToken cancellationToken) =>
+            Task.FromResult(All.Where(u => u.Login == login)
+                .Select(u => new UserAuthEntity { UserGuid = u.UserGuid, Login = u.Login, IsActive = u.IsActive })
+                .FirstOrDefault());
 
-        public Task<Guid> CreateAsync(string firstName, string lastName, string? licenceNumber, string email, string passwordHash, string passwordAlgorithm, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task UpdateAsync(Guid userGuid, string firstName, string lastName, string? licenceNumber, string email, bool isActive, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<UserEntity>> ListActiveByEmailAsync(string email, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<UserEntity>>(
+                All.Where(u => u.IsActive && string.Equals(email, u.Email, StringComparison.OrdinalIgnoreCase)).ToList());
+
+        public Task<CreatedUser> CreateAsync(string firstName, string lastName, string? licenceNumber, string email, string? login, string passwordHash, string passwordAlgorithm, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task UpdateAsync(Guid userGuid, string firstName, string lastName, string? licenceNumber, string email, string? login, bool isActive, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task UpdateLoginAsync(Guid userGuid, string login, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task UpdatePasswordAsync(Guid userGuid, string passwordHash, string passwordAlgorithm, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task SetAdminAsync(Guid userGuid, bool isAdmin, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<UserEntity>> SearchAsync(string? searchText, bool? isActive, int pageNumber, int pageSize, CancellationToken cancellationToken) => throw new NotSupportedException();

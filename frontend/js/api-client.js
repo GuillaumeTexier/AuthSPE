@@ -49,10 +49,10 @@ const AuthSpeApi = (() => {
     }
 
     return {
-        login(email, password, returnUrl, rememberMe = false) {
+        login(login, password, returnUrl, rememberMe = false) {
             return request("/api/auth/login", {
                 method: "POST",
-                body: JSON.stringify({ email, password, returnUrl: returnUrl || null, rememberMe }),
+                body: JSON.stringify({ login, password, returnUrl: returnUrl || null, rememberMe }),
                 skipLoginRedirect: true
             });
         },
@@ -87,10 +87,10 @@ const AuthSpeApi = (() => {
             });
         },
 
-        forgotPassword(email) {
+        forgotPassword(identifier) {
             return request("/api/auth/password/forgot", {
                 method: "POST",
-                body: JSON.stringify({ email }),
+                body: JSON.stringify({ identifier }),
                 skipLoginRedirect: true
             });
         },
@@ -103,7 +103,11 @@ const AuthSpeApi = (() => {
             });
         },
 
-        // "Mon compte": the signed-in user's own second factors.
+        // "Mon compte": the signed-in user's own login and second factors.
+        updateLogin(login, password) {
+            return request("/api/account/login", { method: "PUT", body: JSON.stringify({ login, password }) });
+        },
+
         accountMfa() {
             return request("/api/account/mfa");
         },

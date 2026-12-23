@@ -60,7 +60,7 @@ Référence interactive de l'API pour les développeurs des applications du club
 | `GET /.well-known/jwks.json` | Clé publique de signature (RS256) |
 | `GET /.well-known/oauth-authorization-server` | Métadonnées du serveur (RFC 8414) |
 
-- **Jetons** : JWT RS256 de 15 min. Jeton utilisateur : `aud` = client_id de l'application, claims `sub` (GUID utilisateur), `email`, `given_name`, `family_name`, `licence`. Jeton client : `aud` = `authspe-api`.
+- **Jetons** : JWT RS256 de 15 min. Jeton utilisateur : `aud` = client_id de l'application, claims `sub` (GUID utilisateur), `preferred_username` (login), `email`, `given_name`, `family_name`, `licence`. Jeton client : `aud` = `authspe-api`.
 - **API utilisateurs** (`/api/users`) : recherche, création et modification pour les administrateurs et pour les applications cochées « Autoriser l'API utilisateurs » (jeton `client_credentials`). Mot de passe, droits d'admin et désactivation : administrateurs seulement. `/api/applications` : administrateurs seulement.
 - **Administrateurs** : colonne `Users.IsAdmin`, gérée depuis la page Utilisateurs. Pas de groupes ni de rôles.
 - **Clé de signature** : fichier PEM RSA désigné par `Jwt:SigningKeyPath`. En développement, elle est générée automatiquement dans `backend/src/AuthSPE.Api/App_Data/keys/` (ignoré par git). En production, la générer (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out signing-key.pem`), la placer hors du dépôt et définir `Jwt__SigningKeyPath` et `Jwt__Issuer` (URL publique d'AuthSPE).
@@ -110,13 +110,13 @@ Protection contre les afflux de requêtes et le test massif de mots de passe, da
   - jamais de blocage définitif, sinon n'importe qui pourrait bloquer un adhérent à volonté ;
   - le compteur repart de zéro après une connexion réussie, ou après 24 h sans échec ;
   - pendant un blocage, le mot de passe n'est même pas vérifié : un bon mot de passe est refusé aussi (429 « Trop de tentatives sur ce compte… ») ;
-  - un email inconnu est bloqué exactement comme un vrai : la réponse ne révèle pas quels comptes existent. La table `LoginThrottle` ne stocke qu'un hash SHA-256 de l'email ;
+  - un login inconnu est bloqué exactement comme un vrai : la réponse ne révèle pas quels comptes existent. La table `LoginThrottle` ne stocke qu'un hash SHA-256 du login ;
   - les confirmations par mot de passe de « Mon compte » comptent aussi ;
   - une session déjà ouverte n'est pas affectée.
 - **Coût CPU du hachage** :
   - les vérifications de mot de passe (PBKDF2, volontairement lent) sont limitées au nombre de cœurs en parallèle (`PasswordHashConcurrency`) ;
   - jusqu'à 100 vérifications attendent leur tour (`PasswordHashQueueLimit`), au-delà la réponse est 503 avec `Retry-After: 5` ;
-  - un email inconnu coûte le même temps qu'un vrai : le temps de réponse ne révèle pas non plus quels comptes existent. Il en va de même pour `client_id` à `/oauth/token`.
+  - un login inconnu coûte le même temps qu'un vrai : le temps de réponse ne révèle pas non plus quels comptes existent. Il en va de même pour `client_id` à `/oauth/token`.
 - **Limites du serveur** :
   - 1000 connexions simultanées ;
   - corps de requête de 1 Mo au plus (413 au-delà) ;
@@ -148,10 +148,23 @@ Toutes les limites sont par adresse IP. Derrière un proxy, AuthSPE ne voit que 
   ```
   On peut ajouter `limit_req` / `limit_conn` côté proxy pour filtrer encore plus tôt. Une attaque volumétrique (saturation du réseau) ne peut être arrêtée que par l'hébergeur ou un service comme Cloudflare, en amont du serveur.
 
+## Login des utilisateurs
+
+Chacun se connecte avec un **login** unique, et non avec son email : un parent et ses enfants peuvent ainsi avoir la même adresse, chacun avec son compte.
+
+- **Par défaut** : `prenom.nom`, sans accent ni majuscule (`Élodie Le Gall` → `elodie.le-gall`). En cas d'homonyme, un numéro est ajouté : `jean.dupont2`.
+- **Format** : de 3 à 100 lettres sans accent, chiffres, `.`, `-` et `_`, avec une lettre ou un chiffre au début et à la fin. Les majuscules saisies sont acceptées.
+- **Changement** : par un administrateur (page Utilisateurs), par l'utilisateur (« Mon compte », avec son mot de passe) ou par l'API utilisateurs. Changer le nom d'un utilisateur ne change pas son login.
+- **Applications clientes** : reconnaître un utilisateur **uniquement par `sub`**. L'email peut être partagé et le login peut changer.
+- **Adresse partagée** : qui lit la boîte peut réinitialiser le mot de passe de tous les comptes qui l'utilisent. Pour un administrateur, préférer une adresse personnelle et activer la MFA.
+- **Mise à jour depuis une version antérieure** : la migration `V011` attribue un login à chaque compte existant et doit être déployée en même temps que l'API. « Mot de passe oublié » avec son email rappelle son login à l'utilisateur.
+- **Administrateur en ligne de commande** : `create-admin --login <login>` donne les droits à un compte existant. À la création, `--login` est facultatif, sauf si l'email est déjà utilisé.
+
 ## Mot de passe oublié
 
 Le lien « Mot de passe oublié ? » de la page de connexion envoie par email un lien à usage unique, valable 30 min, vers la page où choisir un nouveau mot de passe (12 à 128 caractères). Un administrateur peut aussi l'envoyer depuis la page Utilisateurs (« Envoyer un lien de réinitialisation »).
 
+- **Saisie** : un login (un lien, pour ce compte) ou un email (un seul message, avec le login et le lien de chaque compte actif qui a cette adresse).
 - **Confidentialité** : la réponse est toujours la même, que le compte existe ou non. La recherche du compte et l'envoi se font en arrière-plan : le temps de réponse ne révèle rien non plus.
 - **Limites** : 3 liens par heure et par compte (`PasswordReset:MaxPerHour`), en plus de la limite de connexion par adresse IP.
 - **Lien** : la base (`password_resets`) n'en garde que le hash SHA-256. Il devient inutilisable après usage, si le compte est désactivé, si son email change ou si son mot de passe est changé autrement.
@@ -162,7 +175,7 @@ Le lien « Mot de passe oublié ? » de la page de connexion envoie par email un
 
 ## Webhook de modification d'un utilisateur
 
-À chaque **création** ou **modification** d'un utilisateur, AuthSPE prévient **toutes les applications actives qui ont une URL de webhook**. Est une modification : nom, prénom, email, licence ou activation, y compris une désactivation. Un changement de mot de passe, de droits d'admin ou de MFA ne déclenche rien.
+À chaque **création** ou **modification** d'un utilisateur, AuthSPE prévient **toutes les applications actives qui ont une URL de webhook**. Est une modification : nom, prénom, login, email, licence ou activation, y compris une désactivation. Un changement de mot de passe, de droits d'admin ou de MFA ne déclenche rien.
 
 - **Avis minimal** : la notification ne contient que le type d'événement et le GUID de l'utilisateur, aucune donnée personnelle. Pour connaître les nouvelles valeurs, l'application lit l'utilisateur avec `GET /api/users/{guid}` et un jeton `client_credentials` : il lui faut donc la case « Autoriser l'API utilisateurs ».
 - **Format** : `POST` sur l'URL du webhook, avec `Content-Type: application/secevent+jwt`. Le corps est un JWT signé (« Security Event Token », RFC 8417), par exemple :
@@ -197,4 +210,5 @@ Le lien « Mot de passe oublié ? » de la page de connexion envoie par email un
 - [x] Phase 4 — MFA facultative : TOTP, clés WebAuthn, codes de secours, réinitialisation par un admin
 - [x] Phase 5 — Protection : limites par IP (globale, connexion, MFA), blocage temporaire par compte, hachage borné, limites Kestrel, en-têtes de sécurité, reverse proxy de confiance
 - [x] Webhook de modification d'un utilisateur : jeton signé (SET), avis minimal, file en base avec reprises, suivi dans la page Applications
+- [x] Login personnalisable, distinct de l'email (adresse partagée entre parents et enfants)
 - [x] Mot de passe oublié : lien à usage unique par email, envoi par un administrateur

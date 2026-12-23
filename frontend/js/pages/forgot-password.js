@@ -1,7 +1,7 @@
 Vue.createApp({
     data() {
         return {
-            email: "",
+            identifier: "",
             sent: false,
             errorMessage: "",
             isSubmitting: false
@@ -19,7 +19,7 @@ Vue.createApp({
             this.errorMessage = "";
             this.isSubmitting = true;
             try {
-                await AuthSpeApi.forgotPassword(this.email);
+                await AuthSpeApi.forgotPassword(this.identifier);
                 this.sent = true;
             } catch (error) {
                 this.errorMessage = error.message;

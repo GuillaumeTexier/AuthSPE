@@ -5,7 +5,7 @@ namespace AuthSPE.Api.Auth.PasswordReset;
 
 /// <summary>
 /// Looks up the accounts and sends the emails outside the HTTP request, whose duration therefore
-/// never tells whether an account exists. Never logs an address or a link.
+/// never tells whether an account exists. Never logs a login, an address or a link.
 /// </summary>
 public sealed class PasswordResetWorker(
     PasswordResetQueue queue,
@@ -47,7 +47,7 @@ public sealed class PasswordResetWorker(
     {
         var mail = job switch
         {
-            PasswordResetJob.Request request => await PrepareAsync(request.Email, cancellationToken),
+            PasswordResetJob.Request request => await PrepareAsync(request.Identifier, cancellationToken),
             PasswordResetJob.Send send => send.Mail,
             _ => null
         };
@@ -58,10 +58,10 @@ public sealed class PasswordResetWorker(
         }
     }
 
-    private async Task<MailContent?> PrepareAsync(string email, CancellationToken cancellationToken)
+    private async Task<MailContent?> PrepareAsync(string identifier, CancellationToken cancellationToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<PasswordResetService>().PrepareLinkAsync(email, cancellationToken);
+        return await scope.ServiceProvider.GetRequiredService<PasswordResetService>().PrepareLinksAsync(identifier, cancellationToken);
     }
 
     private async Task SendAsync(MailContent mail, CancellationToken cancellationToken)

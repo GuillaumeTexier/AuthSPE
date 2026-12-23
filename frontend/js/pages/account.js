@@ -3,6 +3,7 @@ Vue.createApp({
         return {
             currentUser: null,
             mfa: null,
+            newLogin: "",
             errorMessage: "",
             successMessage: "",
             isBusy: false,
@@ -23,6 +24,7 @@ Vue.createApp({
     async mounted() {
         try {
             this.currentUser = await AuthSpeApi.me();
+            this.newLogin = this.currentUser.login;
             await this.reload();
         } catch (error) {
             this.errorMessage = error.message;
@@ -123,6 +125,17 @@ Vue.createApp({
         },
         dismissRecoveryCodes() {
             this.recoveryCodes = null;
+        },
+
+        // --- Login ---
+        changeLogin() {
+            const login = this.newLogin;
+            this.askPassword(`Changer votre login en « ${login.toLowerCase()} »`, "Changer", async (password) => {
+                await AuthSpeApi.updateLogin(login, password);
+                this.currentUser = await AuthSpeApi.me();
+                this.newLogin = this.currentUser.login;
+                this.successMessage = `Login changé. Connectez-vous désormais avec ${this.currentUser.login}`;
+            });
         },
 
         // --- Password confirmation ---

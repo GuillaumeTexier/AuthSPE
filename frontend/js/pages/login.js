@@ -3,7 +3,7 @@ Vue.createApp({
         return {
             // "password", then "mfa" when the account has a second factor.
             step: "password",
-            email: "",
+            login: "",
             password: "",
             rememberMe: false,
             // Set by /oauth/logout when no application return address applies.
@@ -46,7 +46,7 @@ Vue.createApp({
             this.passwordReset = false;
             this.isSubmitting = true;
             try {
-                const response = await AuthSpeApi.login(this.email, this.password, this.returnUrl, this.rememberMe);
+                const response = await AuthSpeApi.login(this.login, this.password, this.returnUrl, this.rememberMe);
                 if (response.mfaRequired) {
                     this.startMfa(response.mfaMethods || []);
                 } else {
@@ -56,7 +56,7 @@ Vue.createApp({
                 // 429 (too many attempts) and 503 (overloaded) carry their own message.
                 this.errorMessage = error.status === 429 || error.status === 503
                     ? error.message
-                    : "Email ou mot de passe incorrect.";
+                    : "Login ou mot de passe incorrect.";
             } finally {
                 this.isSubmitting = false;
             }

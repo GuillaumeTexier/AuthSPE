@@ -110,7 +110,7 @@ public sealed class MfaRepository(IDbConnectionFactory connectionFactory) : IMfa
         connectionFactory.QueryFirstFunctionAsync("sp_mfa_challenge_get_login",
             reader => new MfaLoginChallengeEntity(
                 reader.Get<Guid>("user_guid"),
-                reader.Get<string>("email"),
+                reader.Get<string>("login"),
                 reader.Get<bool>("is_persistent"),
                 reader.Get<string?>("options_json")),
             cancellationToken,

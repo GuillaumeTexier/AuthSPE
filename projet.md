@@ -15,7 +15,8 @@ Outil centraliser de gestion des utilisateurs des outils du stade poitevin escri
     - nom
     - prenom
     - licence
-    - email
+    - login (identifiant de connexion, personnalisable, prenom.nom par défaut)
+    - email (peut être partagé par un parent et ses enfants)
     - mot de passe (hasher dans la base de données)
     - guid
 

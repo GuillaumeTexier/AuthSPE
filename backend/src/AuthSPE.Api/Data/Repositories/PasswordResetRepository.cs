@@ -19,6 +19,7 @@ public sealed class PasswordResetRepository(IDbConnectionFactory connectionFacto
                 reader.Get<Guid>("user_guid"),
                 reader.Get<string>("first_name"),
                 reader.Get<string>("email"),
+                reader.Get<string>("login"),
                 reader.Get<bool>("mfa_enabled")),
             cancellationToken,
             DbParam.Text("p_token_hash", tokenHash, 64),

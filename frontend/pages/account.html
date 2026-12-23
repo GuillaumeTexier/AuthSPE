@@ -11,7 +11,7 @@
         <header class="flex items-center justify-between mb-6">
             <div>
                 <h1 class="text-xl font-bold text-club-navy">Mon compte</h1>
-                <p class="text-sm text-gray-500">AuthSPE — sécurité de la connexion</p>
+                <p class="text-sm text-gray-500">AuthSPE — connexion et sécurité</p>
             </div>
             <nav class="text-sm flex items-center gap-4">
                 <template v-if="currentUser && currentUser.isAdmin">
@@ -44,6 +44,37 @@
                     J'ai noté mes codes
                 </button>
             </div>
+        </section>
+
+        <section v-if="currentUser" class="mb-6 rounded-xl bg-white p-6 shadow">
+            <h2 class="font-semibold text-club-navy">Login</h2>
+            <p class="mt-1 text-sm text-gray-600">
+                Vous vous connectez avec le login <strong>{{ currentUser.login }}</strong>.
+            </p>
+            <form @submit.prevent="changeLogin" class="mt-4 flex flex-wrap items-end gap-3">
+                <div class="flex-1">
+                    <label for="new-login" class="block text-sm font-medium text-gray-700">Nouveau login</label>
+                    <input
+                        id="new-login"
+                        v-model.trim="newLogin"
+                        required
+                        minlength="3"
+                        maxlength="100"
+                        autocapitalize="none"
+                        autocomplete="off"
+                        spellcheck="false"
+                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-club-navy focus:ring-club-navy"
+                    />
+                </div>
+                <button
+                    type="submit"
+                    :disabled="isBusy || newLogin.toLowerCase() === currentUser.login"
+                    class="rounded-md bg-club-navy px-4 py-2 text-sm font-medium text-white hover:bg-opacity-90 disabled:opacity-50"
+                >
+                    Changer
+                </button>
+            </form>
+            <p class="mt-2 text-xs text-gray-500">Lettres sans accent, chiffres, points, tirets et tirets bas.</p>
         </section>
 
         <template v-if="mfa">

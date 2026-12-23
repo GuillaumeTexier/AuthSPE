@@ -26,7 +26,9 @@ public sealed record OAuthErrorResponse(
 public sealed record UserInfoResponse(
     [property: JsonPropertyName("sub"), Description("GUID de l'utilisateur, identifiant stable à conserver côté application.")]
     Guid Sub,
-    [property: JsonPropertyName("email")]
+    [property: JsonPropertyName("preferred_username"), Description("Login de connexion. Il peut changer : ne pas s'en servir pour reconnaître l'utilisateur.")]
+    string PreferredUserName,
+    [property: JsonPropertyName("email"), Description("Adresse de contact, que plusieurs utilisateurs peuvent partager : ne pas s'en servir pour reconnaître l'utilisateur.")]
     string Email,
     [property: JsonPropertyName("given_name"), Description("Prénom.")]
     string GivenName,

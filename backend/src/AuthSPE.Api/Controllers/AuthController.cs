@@ -28,7 +28,7 @@ public sealed class AuthController(
     PasswordResetService passwordResetService,
     IOptions<MfaOptions> mfaOptions) : ControllerBase
 {
-    [EndpointSummary("Se connecter avec email et mot de passe")]
+    [EndpointSummary("Se connecter avec login et mot de passe")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [EndpointDescription("Sans MFA : ouvre la session SSO (cookie `__Host-authspe_session`). Avec MFA : `mfaRequired` vaut `true`, `mfaMethods` liste les méthodes possibles, et la connexion se termine par l'un des points d'entrée `/api/auth/mfa/*` (cookie de connexion en attente, 5 min).")]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -36,7 +36,7 @@ public sealed class AuthController(
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
     public async Task<ActionResult<LoginResponse>> Login(LoginRequest request, CancellationToken cancellationToken)
     {
-        var check = await userService.VerifyCredentialsAsync(request.Email, request.Password, cancellationToken);
+        var check = await userService.VerifyCredentialsAsync(request.Login, request.Password, cancellationToken);
         if (check.Status == CredentialStatus.Locked)
         {
             return AccountLocked(check.RetryAfter);
@@ -56,7 +56,7 @@ public sealed class AuthController(
         }
 
         await sessionManager.SignInAsync(HttpContext, user.UserGuid, request.RememberMe, cancellationToken);
-        return Ok(SignedIn(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin, request.ReturnUrl));
+        return Ok(SignedIn(user.UserGuid, user.FirstName, user.LastName, user.Login, user.Email, user.IsAdmin, request.ReturnUrl));
     }
 
     [EndpointSummary("Second facteur : code de l'application d'authentification")]
@@ -111,14 +111,14 @@ public sealed class AuthController(
 
     /// <summary>Same answer, in the same time, whether or not the account exists: the lookup is done in the background.</summary>
     [EndpointSummary("Mot de passe oublié : demander un lien")]
-    [EndpointDescription("Envoie par email un lien à usage unique, valable 30 min. La réponse est la même si aucun compte actif n'a cette adresse. 3 liens par heure et par compte au plus. 503 : l'envoi d'emails n'est pas configuré, ou est surchargé.")]
+    [EndpointDescription("Envoie par email un lien à usage unique, valable 30 min. Avec un login : pour ce compte. Avec un email : un seul message, avec le login et le lien de chaque compte actif qui a cette adresse. La réponse est la même si aucun compte ne correspond. 3 liens par heure et par compte au plus. 503 : l'envoi d'emails n'est pas configuré, ou est surchargé.")]
     [ProducesResponseType(StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     [HttpPost("password/forgot")]
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
     public IActionResult ForgotPassword(ForgotPasswordRequest request) =>
-        passwordResetService.TryRequest(request.Email)
+        passwordResetService.TryRequest(request.Identifier)
             ? Accepted()
             : Problem(
                 title: "L'envoi d'emails est indisponible. Réessayez plus tard ou contactez un administrateur.",
@@ -168,7 +168,7 @@ public sealed class AuthController(
         var user = await userService.GetByGuidAsync(userGuid, cancellationToken);
         return user is null
             ? Unauthorized()
-            : Ok(new CurrentUserResponse(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin));
+            : Ok(new CurrentUserResponse(user.UserGuid, user.FirstName, user.LastName, user.Login, user.Email, user.IsAdmin));
     }
 
     private async Task<ActionResult<LoginResponse>> FinishMfaLoginAsync(
@@ -192,7 +192,7 @@ public sealed class AuthController(
         }
 
         await sessionManager.SignInAsync(HttpContext, outcome.UserGuid, outcome.IsPersistent, cancellationToken);
-        return Ok(SignedIn(user.UserGuid, user.FirstName, user.LastName, user.Email, user.IsAdmin, returnUrl));
+        return Ok(SignedIn(user.UserGuid, user.FirstName, user.LastName, user.Login, user.Email, user.IsAdmin, returnUrl));
     }
 
     /// <summary>401: no pending login any more (expired, too many attempts, already used). Back to the password.</summary>
@@ -211,6 +211,6 @@ public sealed class AuthController(
         return Problem(title: LoginProtectionService.LockedMessage(retryAfter), statusCode: StatusCodes.Status429TooManyRequests);
     }
 
-    private static LoginResponse SignedIn(Guid userGuid, string firstName, string lastName, string email, bool isAdmin, string? returnUrl) =>
-        new(userGuid, firstName, lastName, email, isAdmin, ReturnUrlValidator.IsLocal(returnUrl) ? returnUrl : null);
+    private static LoginResponse SignedIn(Guid userGuid, string firstName, string lastName, string login, string email, bool isAdmin, string? returnUrl) =>
+        new(userGuid, firstName, lastName, login, email, isAdmin, ReturnUrlValidator.IsLocal(returnUrl) ? returnUrl : null);
 }

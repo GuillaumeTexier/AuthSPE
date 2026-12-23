@@ -13,4 +13,4 @@ public interface IPasswordResetRepository
 }
 
 /// <summary>User whose password has just been reset.</summary>
-public sealed record PasswordResetUser(Guid UserGuid, string FirstName, string Email, bool MfaEnabled);
+public sealed record PasswordResetUser(Guid UserGuid, string FirstName, string Email, string Login, bool MfaEnabled);

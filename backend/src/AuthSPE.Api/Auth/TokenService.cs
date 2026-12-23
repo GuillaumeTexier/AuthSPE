@@ -7,6 +7,7 @@ namespace AuthSPE.Api.Auth;
 /// <summary>Identity of the user put into an access token issued to a client application.</summary>
 public sealed record UserTokenSubject(
     Guid UserGuid,
+    string Login,
     string Email,
     string FirstName,
     string LastName,
@@ -30,6 +31,7 @@ public sealed class TokenService(SigningKeyProvider signingKeys, IOptions<JwtOpt
             [AuthConstants.Claims.Subject] = user.UserGuid.ToString(),
             [AuthConstants.Claims.TokenUse] = AuthConstants.TokenUses.User,
             [AuthConstants.Claims.ClientId] = clientId,
+            [AuthConstants.Claims.PreferredUserName] = user.Login,
             [AuthConstants.Claims.Email] = user.Email,
             [AuthConstants.Claims.GivenName] = user.FirstName,
             [AuthConstants.Claims.FamilyName] = user.LastName

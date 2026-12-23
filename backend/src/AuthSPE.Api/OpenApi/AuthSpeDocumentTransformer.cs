@@ -37,6 +37,9 @@ public sealed class AuthSpeDocumentTransformer(IOptions<JwtOptions> jwtOptions) 
         `/.well-known/jwks.json` (signature, `iss`, `aud`, expiration). Il n'y a ni refresh token, ni groupes,
         ni rôles : l'application gère elle-même ses droits à partir du GUID de l'utilisateur (`sub`).
 
+        **Reconnaître un utilisateur uniquement par son `sub`.** L'email peut être partagé par plusieurs
+        personnes (un parent et ses enfants) et le login (`preferred_username`) peut changer.
+
         ## Erreurs
 
         Les points d'entrée `/api/*` répondent en cas d'erreur au format *Problem Details* (RFC 9457) :
@@ -130,8 +133,8 @@ public sealed class AuthSpeDocumentTransformer(IOptions<JwtOptions> jwtOptions) 
                 Description =
                     """
                     Envoyé par AuthSPE à l'URL de webhook de **chaque application active qui en a une**, à la
-                    création d'un utilisateur et à toute modification de son nom, prénom, email, licence ou
-                    activation (désactivation comprise). Un changement de mot de passe, de droits
+                    création d'un utilisateur et à toute modification de son nom, prénom, login, email, licence
+                    ou activation (désactivation comprise). Un changement de mot de passe, de droits
                     d'administrateur ou de MFA n'envoie rien.
 
                     Le corps est un JWT signé (*Security Event Token*, RFC 8417). Une fois décodé :

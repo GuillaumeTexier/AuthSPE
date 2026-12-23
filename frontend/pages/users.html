@@ -40,8 +40,26 @@
                     <input v-model="form.licenceNumber" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
                 </div>
                 <div>
+                    <label for="login" class="block text-sm font-medium text-gray-700">Login</label>
+                    <input
+                        id="login"
+                        v-model.trim="form.login"
+                        :required="Boolean(editingGuid)"
+                        maxlength="100"
+                        autocapitalize="none"
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-describedby="login-help"
+                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm"
+                    />
+                    <p id="login-help" class="mt-1 text-xs text-gray-500">
+                        {{ editingGuid ? "Prévenez l'utilisateur si vous le changez." : "Laissez vide pour attribuer prenom.nom." }}
+                    </p>
+                </div>
+                <div>
                     <label class="block text-sm font-medium text-gray-700">Email</label>
                     <input v-model="form.email" type="email" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" />
+                    <p class="mt-1 text-xs text-gray-500">Un parent et ses enfants peuvent avoir le même.</p>
                 </div>
                 <div v-if="!editingGuid">
                     <label class="block text-sm font-medium text-gray-700">Mot de passe</label>
@@ -75,6 +93,7 @@
                 <thead>
                     <tr class="border-b text-gray-500">
                         <th class="py-2">Nom</th>
+                        <th class="py-2">Login</th>
                         <th class="py-2">Email</th>
                         <th class="py-2">Licence</th>
                         <th class="py-2">Actif</th>
@@ -86,7 +105,8 @@
                 <tbody>
                     <tr v-for="user in users" :key="user.userGuid" class="border-b">
                         <td class="py-2">{{ user.lastName }} {{ user.firstName }}</td>
-                        <td class="py-2">{{ user.email }}</td>
+                        <td class="py-2 pr-3 break-all">{{ user.login }}</td>
+                        <td class="py-2 pr-3 break-all">{{ user.email }}</td>
                         <td class="py-2">{{ user.licenceNumber || "—" }}</td>
                         <td class="py-2">{{ user.isActive ? "Oui" : "Non" }}</td>
                         <td class="py-2">
@@ -112,7 +132,7 @@
                         </td>
                     </tr>
                     <tr v-if="!users.length">
-                        <td colspan="7" class="py-6 text-center text-gray-400">Aucun utilisateur.</td>
+                        <td colspan="8" class="py-6 text-center text-gray-400">Aucun utilisateur.</td>
                     </tr>
                 </tbody>
             </table>

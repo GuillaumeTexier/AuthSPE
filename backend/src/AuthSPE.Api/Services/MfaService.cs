@@ -82,7 +82,7 @@ public sealed class MfaService(
 
     /// <summary>Starts (or restarts) TOTP setup with a fresh secret, unconfirmed until <see cref="ConfirmTotpAsync"/>.</summary>
     public async Task<(string Secret, string OtpAuthUri, string QrCodeDataUri)> BeginTotpSetupAsync(
-        Guid userGuid, string email, CancellationToken cancellationToken)
+        Guid userGuid, string login, CancellationToken cancellationToken)
     {
         var secret = Totp.GenerateSecret();
         try
@@ -94,7 +94,7 @@ public sealed class MfaService(
             throw new MfaException("L'application d'authentification est déjà activée. Désactivez-la d'abord pour en configurer une autre.");
         }
 
-        var uri = Totp.BuildUri(_options.TotpIssuer, email, secret);
+        var uri = Totp.BuildUri(_options.TotpIssuer, login, secret);
         return (Base32.Encode(secret), uri, ToQrCodeDataUri(uri));
     }
 
@@ -129,13 +129,13 @@ public sealed class MfaService(
 
     /// <summary>WebAuthn creation options for the browser; the challenge is kept for <see cref="CompleteWebAuthnRegistrationAsync"/>.</summary>
     public async Task<CredentialCreateOptions> BeginWebAuthnRegistrationAsync(
-        Guid userGuid, string email, string displayName, CancellationToken cancellationToken)
+        Guid userGuid, string login, string displayName, CancellationToken cancellationToken)
     {
         var existing = await repository.ListWebAuthnCredentialsAsync(userGuid, cancellationToken);
 
         var createOptions = fido2.RequestNewCredential(new RequestNewCredentialParams
         {
-            User = new Fido2User { Id = userGuid.ToByteArray(), Name = email, DisplayName = displayName },
+            User = new Fido2User { Id = userGuid.ToByteArray(), Name = login, DisplayName = displayName },
             ExcludeCredentials = existing.Select(c => new PublicKeyCredentialDescriptor(c.CredentialId)).ToList(),
             AuthenticatorSelection = new AuthenticatorSelection
             {
@@ -229,7 +229,7 @@ public sealed class MfaService(
             return new MfaLoginOutcome(MfaLoginStatus.Expired);
         }
 
-        if (await loginProtection.GetLockAsync(challenge.Email, cancellationToken) is { } retryAfter)
+        if (await loginProtection.GetLockAsync(challenge.Login, cancellationToken) is { } retryAfter)
         {
             return new MfaLoginOutcome(MfaLoginStatus.Locked, RetryAfter: retryAfter);
         }
@@ -250,7 +250,7 @@ public sealed class MfaService(
             return new MfaLoginOutcome(MfaLoginStatus.Expired);
         }
 
-        if (await loginProtection.GetLockAsync(challenge.Email, cancellationToken) is { } retryAfter)
+        if (await loginProtection.GetLockAsync(challenge.Login, cancellationToken) is { } retryAfter)
         {
             return new MfaLoginOutcome(MfaLoginStatus.Locked, RetryAfter: retryAfter);
         }
@@ -290,7 +290,7 @@ public sealed class MfaService(
             return new MfaLoginOutcome(MfaLoginStatus.Expired);
         }
 
-        if (await loginProtection.GetLockAsync(challenge.Email, cancellationToken) is { } retryAfter)
+        if (await loginProtection.GetLockAsync(challenge.Login, cancellationToken) is { } retryAfter)
         {
             return new MfaLoginOutcome(MfaLoginStatus.Locked, RetryAfter: retryAfter);
         }
@@ -350,7 +350,7 @@ public sealed class MfaService(
             // Counted twice: against this pending login (MaxAttempts) and against the account, so
             // that starting new pending logins does not give a fresh set of guesses.
             await repository.RegisterLoginChallengeFailureAsync(tokenHash, cancellationToken);
-            await loginProtection.RegisterFailureAsync(challenge.Email, cancellationToken);
+            await loginProtection.RegisterFailureAsync(challenge.Login, cancellationToken);
             return new MfaLoginOutcome(MfaLoginStatus.Invalid);
         }
 
@@ -360,7 +360,7 @@ public sealed class MfaService(
             return new MfaLoginOutcome(MfaLoginStatus.Expired);
         }
 
-        await loginProtection.ResetAsync(challenge.Email, cancellationToken);
+        await loginProtection.ResetAsync(challenge.Login, cancellationToken);
         return new MfaLoginOutcome(MfaLoginStatus.Success, challenge.UserGuid, challenge.IsPersistent);
     }
 

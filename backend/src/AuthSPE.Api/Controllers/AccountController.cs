@@ -11,8 +11,8 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace AuthSPE.Api.Controllers;
 
 /// <summary>
-/// "Mon compte": the signed-in user manages their own second factors. Adding a factor needs only the
-/// session; removing one, or replacing the recovery codes, also needs the current password.
+/// "Mon compte": the signed-in user manages their own login and second factors. Adding a factor needs only the
+/// session; removing one, or replacing the recovery codes, or changing the login, also needs the current password.
 /// </summary>
 [Tags(ApiTags.Account)]
 [ApiController]
@@ -20,6 +20,32 @@ namespace AuthSPE.Api.Controllers;
 [Route("api/account/mfa")]
 public sealed class AccountController(IUserService userService, MfaService mfaService) : ControllerBase
 {
+    [EndpointSummary("Changer son login")]
+    [EndpointDescription("Demande le mot de passe actuel. Envoie le webhook `user-updated` si le login change. 409 : login déjà utilisé.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [HttpPut("/api/account/login")]
+    [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
+    public async Task<IActionResult> UpdateLogin(UpdateLoginRequest request, CancellationToken cancellationToken)
+    {
+        var (user, refusal) = await CurrentUserWithPasswordAsync(request.Password, cancellationToken);
+        if (user is null)
+        {
+            return refusal!;
+        }
+
+        try
+        {
+            await userService.UpdateLoginAsync(user.UserGuid, request.Login, cancellationToken);
+            return NoContent();
+        }
+        catch (LoginNameException e)
+        {
+            return Problem(title: e.Message, statusCode: e.StatusCode);
+        }
+    }
+
     [EndpointSummary("État de la MFA du compte connecté")]
     [EndpointDescription("Méthodes actives, nombre de codes de secours restants et clés de sécurité enregistrées.")]
     [HttpGet]
@@ -59,7 +85,7 @@ public sealed class AccountController(IUserService userService, MfaService mfaSe
 
         try
         {
-            var (secret, uri, qrCode) = await mfaService.BeginTotpSetupAsync(user.UserGuid, user.Email, cancellationToken);
+            var (secret, uri, qrCode) = await mfaService.BeginTotpSetupAsync(user.UserGuid, user.Login, cancellationToken);
             return Ok(new TotpSetupResponse(secret, uri, qrCode));
         }
         catch (MfaException e)
@@ -123,7 +149,7 @@ public sealed class AccountController(IUserService userService, MfaService mfaSe
         }
 
         var options = await mfaService.BeginWebAuthnRegistrationAsync(
-            user.UserGuid, user.Email, $"{user.FirstName} {user.LastName}", cancellationToken);
+            user.UserGuid, user.Login, $"{user.FirstName} {user.LastName}", cancellationToken);
         return Content(options.ToJson(), "application/json");
     }
 
@@ -214,7 +240,7 @@ public sealed class AccountController(IUserService userService, MfaService mfaSe
             return (null, WrongPassword());
         }
 
-        var check = await userService.VerifyCredentialsAsync(user.Email, password, cancellationToken);
+        var check = await userService.VerifyCredentialsAsync(user.Login, password, cancellationToken);
         if (check.Status == CredentialStatus.Locked)
         {
             Response.Headers.RetryAfter = ProtectionMessages.RetryAfterHeader(check.RetryAfter);

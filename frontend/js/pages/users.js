@@ -21,7 +21,7 @@ Vue.createApp({
     },
     methods: {
         emptyForm() {
-            return { firstName: "", lastName: "", licenceNumber: "", email: "", password: "", isActive: true };
+            return { firstName: "", lastName: "", licenceNumber: "", login: "", email: "", password: "", isActive: true };
         },
         async reload() {
             this.infoMessage = "";
@@ -38,6 +38,7 @@ Vue.createApp({
                 firstName: user.firstName,
                 lastName: user.lastName,
                 licenceNumber: user.licenceNumber || "",
+                login: user.login,
                 email: user.email,
                 password: "",
                 isActive: user.isActive
@@ -52,26 +53,33 @@ Vue.createApp({
         },
         async submitForm() {
             this.errorMessage = "";
+            let created = null;
             try {
                 if (this.editingGuid) {
                     await AuthSpeApi.updateUser(this.editingGuid, {
                         firstName: this.form.firstName,
                         lastName: this.form.lastName,
                         licenceNumber: this.form.licenceNumber || null,
+                        login: this.form.login || null,
                         email: this.form.email,
                         isActive: this.form.isActive
                     });
                 } else {
-                    await AuthSpeApi.createUser({
+                    created = await AuthSpeApi.createUser({
                         firstName: this.form.firstName,
                         lastName: this.form.lastName,
                         licenceNumber: this.form.licenceNumber || null,
+                        login: this.form.login || null,
                         email: this.form.email,
                         password: this.form.password
                     });
                 }
+                const { firstName, lastName } = this.form;
                 this.cancelEdit();
                 await this.reload();
+                if (created) {
+                    this.infoMessage = `${firstName} ${lastName} se connecte avec le login ${created.login}`;
+                }
             } catch (error) {
                 this.errorMessage = error.message;
             }
@@ -98,7 +106,7 @@ Vue.createApp({
             await AuthSpeApi.logout();
         },
         async sendResetLink(user) {
-            if (!window.confirm(`Envoyer à ${user.email} un lien pour choisir un nouveau mot de passe ?`)) {
+            if (!window.confirm(`Envoyer à ${user.email} un lien pour choisir un nouveau mot de passe du compte ${user.login} ?`)) {
                 return;
             }
             this.errorMessage = "";

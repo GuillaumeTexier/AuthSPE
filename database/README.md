@@ -59,6 +59,7 @@ Créer un nouveau fichier `migrations/VNNN__description.sql` (numéro suivant, d
 - `V008` : MFA (TOTP, clés WebAuthn, codes de secours, connexions en attente).
 - `V009` : blocage temporaire par identifiant de connexion.
 - `V010` : liens de réinitialisation du mot de passe.
+- `V011` : login de connexion (`prenom.nom` par défaut, attribué aussi aux comptes existants) ; l'email n'est plus unique.
 
 L'historique SQL Server (`V001` à `V015`) reste dans git, avant le passage à PostgreSQL.
 
